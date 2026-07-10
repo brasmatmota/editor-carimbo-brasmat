@@ -80,7 +80,7 @@ Frontend em `http://localhost:5173`.
 ## Roadmap de etapas (conforme briefing do projeto)
 
 - [x] **Etapa 1 — Arquitetura** (este documento)
-- [ ] Etapa 2 — Tela inicial (upload Excel + PDFs)
+- [x] Etapa 2 — Tela inicial (upload Excel + PDFs)
 - [ ] Etapa 3 — Persistência (models de Desenho, Excel, Layout)
 - [ ] Etapa 4 — Visualizador de PDF (PDF.js)
 - [ ] Etapa 5 — Caixa verde editável (mover/redimensionar)

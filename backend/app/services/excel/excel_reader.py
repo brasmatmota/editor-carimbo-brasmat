@@ -5,11 +5,10 @@ Responsabilidade unica: transformar o arquivo .xlsx em uma lista de
 registros estruturados (codigo, pedido, item, op, quantidade, cliente,
 entrega). Nao faz matching com PDFs (ver services/matching) nem grava
 nada em banco (ver models/db) - apenas le e valida.
-
-Implementacao completa prevista para a etapa "Upload".
 """
 from pathlib import Path
 
+from openpyxl import load_workbook
 from pydantic import BaseModel
 
 
@@ -25,11 +24,107 @@ class RegistroExcel(BaseModel):
     entrega: str | None = None
 
 
+class PlanilhaInvalidaError(Exception):
+    """Levantado quando a planilha nao tem as colunas minimas esperadas."""
+
+
+# Mapeia nome do campo -> possiveis nomes de cabecalho na planilha do ERP.
+# Mantido como lista (nao dict 1:1) porque o ERP pode variar o texto exato
+# do cabecalho entre exportacoes; comparar por nome evita depender da
+# posicao fixa da coluna.
+_ALIAS_COLUNAS: dict[str, list[str]] = {
+    "codigo_interno": ["codigo interno", "codigo", "código interno", "código"],
+    "pedido": ["pedido"],
+    "item": ["item"],
+    "op": ["op", "ordem de producao", "ordem de produção"],
+    "quantidade": ["quantidade", "qtd", "qtde"],
+    "cliente": ["cliente"],
+    "entrega": ["entrega", "data de entrega", "data entrega"],
+}
+
+
+def _normalizar(texto: str) -> str:
+    return texto.strip().lower()
+
+
+def _mapear_cabecalho(cabecalho: list[str]) -> dict[str, int]:
+    """Descobre em qual coluna (indice) esta cada campo esperado."""
+    normalizados = [_normalizar(c) if c else "" for c in cabecalho]
+    mapa: dict[str, int] = {}
+    for campo, aliases in _ALIAS_COLUNAS.items():
+        for indice, nome_coluna in enumerate(normalizados):
+            if nome_coluna in aliases:
+                mapa[campo] = indice
+                break
+    return mapa
+
+
 def ler_planilha(caminho: Path) -> list[RegistroExcel]:
     """Le o arquivo Excel e retorna os registros validados.
 
-    TODO (etapa Upload): implementar com openpyxl, mapeando colunas
-    por nome de cabecalho (nao por posicao fixa) para tolerar pequenas
-    variacoes de layout da planilha do ERP.
+    Mapeia colunas pelo nome do cabecalho (nao pela posicao), para tolerar
+    pequenas variacoes de layout entre exportacoes do ERP. A unica coluna
+    obrigatoria e "codigo_interno" - e ela que sera usada no matching com
+    os PDFs (ver services/matching).
     """
-    raise NotImplementedError("Sera implementado na etapa de Upload")
+    # Workbook read_only mantem o arquivo .xlsx aberto internamente ate
+    # workbook.close() ser chamado - sem isso, o handle vaza e trava o
+    # arquivo (visivel no Windows: impossivel sobrescrever/apagar depois).
+    workbook = load_workbook(caminho, read_only=True, data_only=True)
+    try:
+        planilha = workbook.active
+
+        linhas = planilha.iter_rows(values_only=True)
+        cabecalho = next(linhas, None)
+        if cabecalho is None:
+            raise PlanilhaInvalidaError("A planilha esta vazia.")
+
+        mapa_colunas = _mapear_cabecalho(list(cabecalho))
+        if "codigo_interno" not in mapa_colunas:
+            raise PlanilhaInvalidaError(
+                "Nao foi encontrada uma coluna de codigo interno (ex: 'Codigo Interno')."
+            )
+
+        registros: list[RegistroExcel] = []
+        for linha in linhas:
+            if linha is None or all(valor is None for valor in linha):
+                continue
+
+            def valor_de(campo: str) -> object | None:
+                indice = mapa_colunas.get(campo)
+                return linha[indice] if indice is not None and indice < len(linha) else None
+
+            codigo = valor_de("codigo_interno")
+            if codigo is None:
+                continue
+
+            registros.append(
+                RegistroExcel(
+                    codigo_interno=str(codigo).strip(),
+                    pedido=_como_texto(valor_de("pedido")),
+                    item=_como_texto(valor_de("item")),
+                    op=_como_texto(valor_de("op")),
+                    quantidade=_como_numero(valor_de("quantidade")),
+                    cliente=_como_texto(valor_de("cliente")),
+                    entrega=_como_texto(valor_de("entrega")),
+                )
+            )
+
+        return registros
+    finally:
+        workbook.close()
+
+
+def _como_texto(valor: object | None) -> str | None:
+    if valor is None:
+        return None
+    return str(valor).strip()
+
+
+def _como_numero(valor: object | None) -> float | None:
+    if valor is None:
+        return None
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        return None
