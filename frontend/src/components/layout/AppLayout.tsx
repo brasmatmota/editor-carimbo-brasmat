@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 interface AppLayoutProps {
   children: ReactNode;
@@ -19,7 +20,9 @@ export function AppLayout({ children }: AppLayoutProps) {
           backgroundColor: "#ffffff",
         }}
       >
-        <strong>Editor Inteligente de Carimbos</strong>
+        <Link to="/" style={{ color: "inherit", textDecoration: "none" }}>
+          <strong>Editor Inteligente de Carimbos</strong>
+        </Link>
       </header>
       <main style={{ flex: 1, padding: 24 }}>{children}</main>
     </div>

@@ -9,6 +9,7 @@ correspondentes) - apenas coordena e grava no banco.
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -71,3 +72,16 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
 @router.get("", summary="Lista os desenhos ja processados")
 def listar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
     return db.query(Desenho).order_by(Desenho.codigo_interno).all()
+
+
+@router.get("/{desenho_id}/pdf", summary="Retorna os bytes do PDF associado ao desenho")
+def obter_pdf(desenho_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None or desenho.nome_arquivo_pdf is None:
+        raise HTTPException(404, "Desenho nao encontrado ou sem PDF associado.")
+
+    caminho = get_settings().uploads_dir / "pdfs" / desenho.nome_arquivo_pdf
+    if not caminho.is_file():
+        raise HTTPException(404, "Arquivo PDF nao existe mais em disco.")
+
+    return FileResponse(caminho, media_type="application/pdf")

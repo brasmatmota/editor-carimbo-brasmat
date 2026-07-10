@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import type { Desenho } from "@/types";
 
 interface DesenhosListProps {
@@ -23,6 +24,7 @@ export function DesenhosList({ desenhos }: DesenhosListProps) {
           <th style={{ padding: "8px 4px" }}>Cliente</th>
           <th style={{ padding: "8px 4px" }}>Pedido</th>
           <th style={{ padding: "8px 4px" }}>Status</th>
+          <th style={{ padding: "8px 4px" }} />
         </tr>
       </thead>
       <tbody>
@@ -36,6 +38,11 @@ export function DesenhosList({ desenhos }: DesenhosListProps) {
                 <span style={{ color: "#15803d" }}>✅ PDF encontrado</span>
               ) : (
                 <span style={{ color: "#b91c1c" }}>⚠️ PDF não encontrado</span>
+              )}
+            </td>
+            <td style={{ padding: "8px 4px" }}>
+              {desenho.encontrado && (
+                <Link to={`/desenhos/${desenho.id}`}>Abrir</Link>
               )}
             </td>
           </tr>

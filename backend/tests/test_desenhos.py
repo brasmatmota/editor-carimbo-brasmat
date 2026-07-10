@@ -110,3 +110,39 @@ def test_processar_sem_excel_retorna_erro_claro() -> None:
     response = client.post("/api/v1/desenhos/processar")
 
     assert response.status_code == 400
+
+
+def test_obter_pdf_retorna_bytes_do_arquivo() -> None:
+    client.post(
+        "/api/v1/uploads/excel",
+        files={"arquivo": ("p.xlsx", _planilha_bytes(["FE0G36455"]), "application/octet-stream")},
+    )
+    client.post(
+        "/api/v1/uploads/drawings",
+        files=[("arquivos", ("FE0G36455.pdf", b"%PDF-1.4 conteudo", "application/pdf"))],
+    )
+    desenho = client.post("/api/v1/desenhos/processar").json()[0]
+
+    resposta = client.get(f"/api/v1/desenhos/{desenho['id']}/pdf")
+
+    assert resposta.status_code == 200
+    assert resposta.content == b"%PDF-1.4 conteudo"
+    assert resposta.headers["content-type"] == "application/pdf"
+
+
+def test_obter_pdf_404_quando_desenho_nao_encontrado() -> None:
+    response = client.get("/api/v1/desenhos/999/pdf")
+
+    assert response.status_code == 404
+
+
+def test_obter_pdf_404_quando_desenho_sem_pdf_associado() -> None:
+    client.post(
+        "/api/v1/uploads/excel",
+        files={"arquivo": ("p.xlsx", _planilha_bytes(["SEM-PDF"]), "application/octet-stream")},
+    )
+    desenho = client.post("/api/v1/desenhos/processar").json()[0]
+
+    response = client.get(f"/api/v1/desenhos/{desenho['id']}/pdf")
+
+    assert response.status_code == 404

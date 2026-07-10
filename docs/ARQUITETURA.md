@@ -82,7 +82,7 @@ Frontend em `http://localhost:5173`.
 - [x] **Etapa 1 — Arquitetura** (este documento)
 - [x] Etapa 2 — Tela inicial (upload Excel + PDFs)
 - [x] Etapa 3 — Persistência (model Desenho + matching real; `Layout` fica para a Etapa 5, quando a caixa editável existir)
-- [ ] Etapa 4 — Visualizador de PDF (PDF.js)
+- [x] Etapa 4 — Visualizador de PDF (PDF.js)
 - [ ] Etapa 5 — Caixa verde editável (mover/redimensionar)
 - [ ] Etapa 6 — Gravação do carimbo (PyMuPDF)
 - [ ] Etapa 7 — Geração final (PDFs + ZIP)
