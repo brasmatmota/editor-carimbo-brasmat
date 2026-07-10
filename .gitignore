@@ -1,0 +1,29 @@
+# Backend (Python)
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+*.db
+
+# Frontend (Node)
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Config local (não compartilhar entre máquinas/usuários)
+.claude/settings.local.json
+backend/.env
+
+# Runtime (conteúdo gerado em tempo de execução, não faz parte do código)
+uploads/*
+generated/*
+!uploads/.gitkeep
+!generated/.gitkeep
+
+# Editor/OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
