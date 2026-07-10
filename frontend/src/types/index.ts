@@ -32,3 +32,17 @@ export interface RegistroExcel {
   cliente: string | null;
   entrega: string | null;
 }
+
+/** Espelha DesenhoRead (backend/app/schemas/desenho.py). */
+export interface Desenho {
+  id: number;
+  codigo_interno: string;
+  pedido: string | null;
+  item: string | null;
+  op: string | null;
+  quantidade: number | null;
+  cliente: string | null;
+  entrega: string | null;
+  nome_arquivo_pdf: string | null;
+  encontrado: boolean;
+}

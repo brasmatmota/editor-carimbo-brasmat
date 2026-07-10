@@ -1,0 +1,17 @@
+"""Contratos de API para o recurso Desenho (espelha app/models/desenho.py)."""
+from pydantic import BaseModel, ConfigDict
+
+
+class DesenhoRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    codigo_interno: str
+    pedido: str | None
+    item: str | None
+    op: str | None
+    quantidade: float | None
+    cliente: str | None
+    entrega: str | None
+    nome_arquivo_pdf: str | None
+    encontrado: bool

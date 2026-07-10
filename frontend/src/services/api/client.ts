@@ -39,3 +39,13 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
   }
   return response.json() as Promise<T>;
 }
+
+/** POST sem corpo (ex: disparar um processamento no backend). */
+export async function apiPost<T>(path: string): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { method: "POST" });
+  if (!response.ok) {
+    const corpo = await response.json().catch(() => null);
+    throw new ApiError(response.status, corpo?.detail ?? `Falha ao processar ${path}`);
+  }
+  return response.json() as Promise<T>;
+}

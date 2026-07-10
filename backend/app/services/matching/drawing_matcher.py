@@ -5,8 +5,6 @@ Estrategia: casar `codigo_interno` do Excel com o nome do arquivo PDF
 (ignorando extensao e diferencas de maiusculas/case). Casos sem
 correspondencia devem ser reportados ao usuario, nunca falhar
 silenciosamente.
-
-Implementacao completa prevista para a etapa "Upload".
 """
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +24,21 @@ class ResultadoAssociacao:
 def associar(registros: list[RegistroExcel], pasta_pdfs: Path) -> list[ResultadoAssociacao]:
     """Associa cada registro do Excel ao PDF correspondente na pasta.
 
-    TODO (etapa Upload): implementar a busca case-insensitive por nome
-    de arquivo e retornar tambem os PDFs orfaos (sem linha no Excel).
+    A comparacao e feita pelo nome do arquivo (sem extensao), ignorando
+    maiusculas/minusculas, pois e assim que o codigo interno aparece nos
+    PDFs recebidos (ex: "FE0G36455" -> "FE0G36455.pdf" ou "fe0g36455.PDF").
     """
-    raise NotImplementedError("Sera implementado na etapa de Upload")
+    pdfs_por_nome = {
+        arquivo.stem.lower(): arquivo
+        for arquivo in pasta_pdfs.glob("*.pdf")
+        if arquivo.is_file()
+    }
+
+    resultados: list[ResultadoAssociacao] = []
+    for registro in registros:
+        pdf = pdfs_por_nome.get(registro.codigo_interno.lower())
+        resultados.append(
+            ResultadoAssociacao(registro=registro, caminho_pdf=pdf, encontrado=pdf is not None)
+        )
+
+    return resultados

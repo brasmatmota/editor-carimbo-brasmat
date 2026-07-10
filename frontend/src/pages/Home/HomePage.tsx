@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { DesenhosList } from "@/components/desenhos/DesenhosList";
 import { UploadCard } from "@/components/upload/UploadCard";
-import { apiUpload, ApiError } from "@/services/api/client";
-import type { RegistroExcel } from "@/types";
+import { apiGet, apiPost, apiUpload, ApiError } from "@/services/api/client";
+import type { Desenho, RegistroExcel } from "@/types";
 
 type Estado = "ocioso" | "enviando" | "erro";
 
 /**
  * Tela inicial: upload do Excel e dos PDFs.
- * Etapas seguintes (persistencia + matching) vao consumir o que for
- * enviado aqui; por ora cada card so mostra o resultado imediato do
- * envio (linhas lidas / arquivos salvos).
+ * Assim que houver planilha lida e ao menos um PDF enviado, o matching
+ * e disparado automaticamente (POST /desenhos/processar) e o resultado
+ * persistido e exibido - sem precisar de um botao extra. Ao carregar a
+ * pagina, tambem busca o que ja foi processado em uma sessao anterior -
+ * sem isso, o resultado persistido ficaria invisivel apos um reload.
  */
 export function HomePage() {
   const [estadoExcel, setEstadoExcel] = useState<Estado>("ocioso");
@@ -19,6 +22,23 @@ export function HomePage() {
   const [estadoPdfs, setEstadoPdfs] = useState<Estado>("ocioso");
   const [arquivosSalvos, setArquivosSalvos] = useState<string[] | null>(null);
   const [erroPdfs, setErroPdfs] = useState<string | null>(null);
+
+  const [processando, setProcessando] = useState(false);
+  const [desenhos, setDesenhos] = useState<Desenho[] | null>(null);
+  const [erroProcessamento, setErroProcessamento] = useState<string | null>(null);
+
+  useEffect(() => {
+    apiGet<Desenho[]>("/desenhos")
+      .then((resultado) => {
+        if (resultado.length > 0) {
+          setDesenhos(resultado);
+        }
+      })
+      .catch(() => {
+        // Silencioso: se o backend estiver fora do ar, os cards de upload
+        // ja vao reportar isso quando o usuario tentar enviar algo.
+      });
+  }, []);
 
   async function enviarExcel(files: FileList) {
     setEstadoExcel("enviando");
@@ -49,6 +69,24 @@ export function HomePage() {
       setEstadoPdfs("erro");
     }
   }
+
+  useEffect(() => {
+    const pronto = registros !== null && registros.length > 0 && (arquivosSalvos?.length ?? 0) > 0;
+    if (!pronto) {
+      return;
+    }
+
+    setProcessando(true);
+    setErroProcessamento(null);
+    apiPost<Desenho[]>("/desenhos/processar")
+      .then(setDesenhos)
+      .catch((erro) => {
+        setErroProcessamento(
+          erro instanceof ApiError ? erro.message : "Falha ao processar os desenhos."
+        );
+      })
+      .finally(() => setProcessando(false));
+  }, [registros, arquivosSalvos]);
 
   return (
     <div>
@@ -88,6 +126,19 @@ export function HomePage() {
             </p>
           )}
         </UploadCard>
+      </div>
+
+      <div style={{ marginTop: 24 }}>
+        {processando && <p style={{ fontSize: 13, color: "#6b7280" }}>Processando…</p>}
+        {erroProcessamento && (
+          <p style={{ color: "#b91c1c", fontSize: 13 }}>{erroProcessamento}</p>
+        )}
+        {desenhos && (
+          <>
+            <h2 style={{ fontSize: 16, marginBottom: 8 }}>Desenhos encontrados</h2>
+            <DesenhosList desenhos={desenhos} />
+          </>
+        )}
       </div>
     </div>
   );
