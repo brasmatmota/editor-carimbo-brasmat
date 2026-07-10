@@ -1,23 +1,12 @@
 """Testes de integracao dos endpoints de upload."""
 import io
-from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-import app.api.v1.endpoints.uploads as uploads_module
-from app.core.config import Settings
 from app.main import app
 
 client = TestClient(app)
-
-
-@pytest.fixture(autouse=True)
-def _uploads_dir_isolado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Isola cada teste em um diretorio proprio, sem tocar em uploads/ real."""
-    settings = Settings(uploads_dir=tmp_path, generated_dir=tmp_path)
-    monkeypatch.setattr(uploads_module, "get_settings", lambda: settings)
 
 
 def _planilha_bytes() -> bytes:

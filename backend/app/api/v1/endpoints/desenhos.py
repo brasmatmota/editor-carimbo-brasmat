@@ -15,7 +15,9 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.desenho import Desenho
+from app.models.layout import Layout
 from app.schemas.desenho import DesenhoRead
+from app.schemas.layout import LayoutEntrada, LayoutRead
 from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
 from app.services.matching.drawing_matcher import associar
 
@@ -44,24 +46,38 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
 
     resultados = associar(registros, settings.uploads_dir / "pdfs")
 
-    # Reprocessar substitui o resultado anterior - ainda nao ha historico
-    # de versoes (nenhuma etapa atual depende disso).
-    db.query(Desenho).delete()
-    desenhos = [
-        Desenho(
-            codigo_interno=resultado.registro.codigo_interno,
-            pedido=resultado.registro.pedido,
-            item=resultado.registro.item,
-            op=resultado.registro.op,
-            quantidade=resultado.registro.quantidade,
-            cliente=resultado.registro.cliente,
-            entrega=resultado.registro.entrega,
-            nome_arquivo_pdf=resultado.caminho_pdf.name if resultado.caminho_pdf else None,
-            encontrado=resultado.encontrado,
-        )
-        for resultado in resultados
-    ]
-    db.add_all(desenhos)
+    # Atualiza por codigo_interno (upsert) em vez de apagar tudo e recriar:
+    # isso preserva o id dos desenhos que continuam existindo, e portanto
+    # o Layout (posicao do carimbo) salvo para eles - um reprocessamento
+    # nao pode apagar silenciosamente um ajuste manual do usuario.
+    existentes = {desenho.codigo_interno: desenho for desenho in db.query(Desenho).all()}
+    codigos_processados: set[str] = set()
+
+    desenhos: list[Desenho] = []
+    for resultado in resultados:
+        codigo = resultado.registro.codigo_interno
+        codigos_processados.add(codigo)
+
+        desenho = existentes.get(codigo)
+        if desenho is None:
+            desenho = Desenho(codigo_interno=codigo)
+            db.add(desenho)
+
+        desenho.pedido = resultado.registro.pedido
+        desenho.item = resultado.registro.item
+        desenho.op = resultado.registro.op
+        desenho.quantidade = resultado.registro.quantidade
+        desenho.cliente = resultado.registro.cliente
+        desenho.entrega = resultado.registro.entrega
+        desenho.nome_arquivo_pdf = resultado.caminho_pdf.name if resultado.caminho_pdf else None
+        desenho.encontrado = resultado.encontrado
+        desenhos.append(desenho)
+
+    for codigo, desenho in existentes.items():
+        if codigo not in codigos_processados:
+            db.query(Layout).filter(Layout.desenho_id == desenho.id).delete()
+            db.delete(desenho)
+
     db.commit()
     for desenho in desenhos:
         db.refresh(desenho)
@@ -85,3 +101,31 @@ def obter_pdf(desenho_id: int, db: Session = Depends(get_db)) -> FileResponse:
         raise HTTPException(404, "Arquivo PDF nao existe mais em disco.")
 
     return FileResponse(caminho, media_type="application/pdf")
+
+
+@router.get("/{desenho_id}/layout", summary="Retorna o layout salvo do carimbo, se existir")
+def obter_layout(desenho_id: int, db: Session = Depends(get_db)) -> LayoutRead | None:
+    return db.query(Layout).filter(Layout.desenho_id == desenho_id).first()
+
+
+@router.put("/{desenho_id}/layout", summary="Cria ou atualiza o layout do carimbo para o desenho")
+def salvar_layout(
+    desenho_id: int, entrada: LayoutEntrada, db: Session = Depends(get_db)
+) -> LayoutRead:
+    if db.get(Desenho, desenho_id) is None:
+        raise HTTPException(404, "Desenho nao encontrado.")
+
+    layout = db.query(Layout).filter(Layout.desenho_id == desenho_id).first()
+    if layout is None:
+        layout = Layout(desenho_id=desenho_id)
+        db.add(layout)
+
+    layout.pagina = entrada.pagina
+    layout.x = entrada.x
+    layout.y = entrada.y
+    layout.largura = entrada.largura
+    layout.altura = entrada.altura
+
+    db.commit()
+    db.refresh(layout)
+    return layout

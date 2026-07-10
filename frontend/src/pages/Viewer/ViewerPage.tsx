@@ -3,21 +3,29 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { apiGet } from "@/services/api/client";
-import type { Desenho } from "@/types";
+import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
+import { apiGet, apiPut, ApiError } from "@/services/api/client";
+import type { Desenho, Layout } from "@/types";
 
 // Precisa apontar para o worker explicitamente - sem isso, o pdf.js
 // tenta resolver via CDN por padrao, o que falha em ambiente offline.
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
+// Posicao/tamanho padrao antes de existir uma IA de sugestao (Etapa 8) ou
+// um layout salvo: so um ponto de partida razoavel para o usuario ajustar.
+const CAIXA_PADRAO: CaixaRelativa = { x: 0.65, y: 0.05, largura: 0.3, altura: 0.15 };
+
 /**
- * Visualizador de um desenho: renderiza o PDF direto no navegador via
- * PDF.js (canvas), sem nenhuma camada do backend envolvida na
- * renderizacao - o backend so serve os bytes do arquivo.
+ * Visualizador de um desenho: renderiza o PDF via PDF.js (canvas) e
+ * sobrepoe a caixa editavel do carimbo. Enquanto nao houver layout
+ * salvo, a caixa acompanha a pagina atual; depois de salva, fica presa
+ * a pagina em que foi salva (tecnicamente ela poderia estar em uma
+ * pagina so, ou repetir - assumimos uma so por enquanto).
  */
 export function ViewerPage() {
   const { id } = useParams<{ id: string }>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const documentoRef = useRef<PDFDocumentProxy | null>(null);
 
   const [desenho, setDesenho] = useState<Desenho | null>(null);
@@ -25,12 +33,28 @@ export function ViewerPage() {
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [erro, setErro] = useState<string | null>(null);
 
+  const [layoutSalvo, setLayoutSalvo] = useState<Layout | null>(null);
+  const [caixa, setCaixa] = useState<CaixaRelativa>(CAIXA_PADRAO);
+  const [salvando, setSalvando] = useState(false);
+  const [mensagemSalvar, setMensagemSalvar] = useState<string | null>(null);
+
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
       .then((lista) => setDesenho(lista.find((item) => String(item.id) === id) ?? null))
       .catch(() => {
         // Nao critico: o cabecalho so perde codigo/cliente, o PDF carrega
         // independentemente disso.
+      });
+
+    apiGet<Layout | null>(`/desenhos/${id}/layout`)
+      .then((layout) => {
+        setLayoutSalvo(layout);
+        if (layout) {
+          setCaixa({ x: layout.x, y: layout.y, largura: layout.largura, altura: layout.altura });
+        }
+      })
+      .catch(() => {
+        // Sem layout salvo ainda ou backend indisponivel: fica no padrao.
       });
   }, [id]);
 
@@ -79,6 +103,31 @@ export function ViewerPage() {
     };
   }, [paginaAtual, numPaginas]);
 
+  const paginaDoCarimbo = layoutSalvo?.pagina ?? paginaAtual;
+  const mostrarCaixa = numPaginas > 0 && paginaAtual === paginaDoCarimbo;
+
+  async function salvarPosicao() {
+    setSalvando(true);
+    setMensagemSalvar(null);
+    try {
+      const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, {
+        pagina: paginaAtual,
+        ...caixa,
+      });
+      setLayoutSalvo(layout);
+      setMensagemSalvar("Posição salva.");
+    } catch (erro) {
+      setMensagemSalvar(erro instanceof ApiError ? erro.message : "Falha ao salvar a posição.");
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  function cancelarEdicao() {
+    setCaixa(layoutSalvo ? { ...layoutSalvo } : CAIXA_PADRAO);
+    setMensagemSalvar(null);
+  }
+
   return (
     <div>
       <p style={{ marginBottom: 16 }}>
@@ -116,10 +165,28 @@ export function ViewerPage() {
         </div>
       )}
 
-      <canvas
-        ref={canvasRef}
-        style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }}
-      />
+      <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
+        <canvas ref={canvasRef} style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
+        {mostrarCaixa && (
+          <EditableBox
+            value={caixa}
+            onChange={setCaixa}
+            containerRef={containerRef}
+          />
+        )}
+      </div>
+
+      {mostrarCaixa && (
+        <div style={{ marginTop: 16, display: "flex", gap: 12, alignItems: "center" }}>
+          <button type="button" onClick={() => void salvarPosicao()} disabled={salvando}>
+            {salvando ? "Salvando…" : "Salvar posição"}
+          </button>
+          <button type="button" onClick={cancelarEdicao} disabled={salvando}>
+            Cancelar
+          </button>
+          {mensagemSalvar && <span style={{ fontSize: 13 }}>{mensagemSalvar}</span>}
+        </div>
+      )}
     </div>
   );
 }

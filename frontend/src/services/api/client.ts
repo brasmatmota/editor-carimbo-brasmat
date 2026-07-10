@@ -49,3 +49,17 @@ export async function apiPost<T>(path: string): Promise<T> {
   }
   return response.json() as Promise<T>;
 }
+
+/** PUT com corpo JSON (criar/atualizar um recurso, ex: o layout do carimbo). */
+export async function apiPut<T>(path: string, corpo: unknown): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(corpo),
+  });
+  if (!response.ok) {
+    const erro = await response.json().catch(() => null);
+    throw new ApiError(response.status, erro?.detail ?? `Falha ao salvar ${path}`);
+  }
+  return response.json() as Promise<T>;
+}

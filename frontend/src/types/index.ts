@@ -46,3 +46,14 @@ export interface Desenho {
   nome_arquivo_pdf: string | null;
   encontrado: boolean;
 }
+
+/** Espelha LayoutRead (backend/app/schemas/layout.py). */
+export interface Layout {
+  id: number;
+  desenho_id: number;
+  pagina: number;
+  x: number;
+  y: number;
+  largura: number;
+  altura: number;
+}
