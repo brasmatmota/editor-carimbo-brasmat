@@ -1,9 +1,10 @@
 """
 Model persistido de um desenho tecnico apos o matching Excel x PDF.
 
-Uma linha por `codigo_interno`. Reprocessar (novo upload + matching)
-substitui o conteudo desta tabela - nao ha historico de versoes ainda,
-pois nenhuma etapa atual depende disso.
+Uma linha por `codigo_interno`. Reprocessar (novo upload + matching) faz
+upsert por codigo_interno (ver endpoint /desenhos/processar), preservando
+o id - e portanto o Layout e o status de gravacao - de quem continua
+aparecendo na planilha.
 """
 from datetime import datetime, timezone
 
@@ -26,6 +27,7 @@ class Desenho(Base):
     entrega: Mapped[str | None] = mapped_column(String, nullable=True)
     nome_arquivo_pdf: Mapped[str | None] = mapped_column(String, nullable=True)
     encontrado: Mapped[bool] = mapped_column(default=False)
+    carimbado: Mapped[bool] = mapped_column(default=False)
     criado_em: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc)
     )

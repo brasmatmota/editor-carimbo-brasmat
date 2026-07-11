@@ -84,7 +84,7 @@ Frontend em `http://localhost:5173`.
 - [x] Etapa 3 — Persistência (model Desenho + matching real; `Layout` fica para a Etapa 5, quando a caixa editável existir)
 - [x] Etapa 4 — Visualizador de PDF (PDF.js)
 - [x] Etapa 5 — Caixa verde editável (mover/redimensionar) + model Layout
-- [ ] Etapa 6 — Gravação do carimbo (PyMuPDF)
+- [x] Etapa 6 — Gravação do carimbo (PyMuPDF)
 - [ ] Etapa 7 — Geração final (PDFs + ZIP)
 - [ ] Etapa 8 — IA de sugestão de posição (OpenCV) — **por último**, conforme definido
 - [ ] Etapa 9 — Aprendizado de layout por desenho semelhante

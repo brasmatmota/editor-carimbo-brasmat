@@ -4,7 +4,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
-import { apiGet, apiPut, ApiError } from "@/services/api/client";
+import { apiGet, apiPost, apiPut, ApiError } from "@/services/api/client";
 import type { Desenho, Layout } from "@/types";
 
 // Precisa apontar para o worker explicitamente - sem isso, o pdf.js
@@ -37,6 +37,9 @@ export function ViewerPage() {
   const [caixa, setCaixa] = useState<CaixaRelativa>(CAIXA_PADRAO);
   const [salvando, setSalvando] = useState(false);
   const [mensagemSalvar, setMensagemSalvar] = useState<string | null>(null);
+
+  const [gravando, setGravando] = useState(false);
+  const [mensagemGravar, setMensagemGravar] = useState<string | null>(null);
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
@@ -128,6 +131,20 @@ export function ViewerPage() {
     setMensagemSalvar(null);
   }
 
+  async function gravarCarimbo() {
+    setGravando(true);
+    setMensagemGravar(null);
+    try {
+      const atualizado = await apiPost<Desenho>(`/desenhos/${id}/gravar`);
+      setDesenho(atualizado);
+      setMensagemGravar("Carimbo gravado.");
+    } catch (erro) {
+      setMensagemGravar(erro instanceof ApiError ? erro.message : "Falha ao gravar o carimbo.");
+    } finally {
+      setGravando(false);
+    }
+  }
+
   return (
     <div>
       <p style={{ marginBottom: 16 }}>
@@ -185,6 +202,20 @@ export function ViewerPage() {
             Cancelar
           </button>
           {mensagemSalvar && <span style={{ fontSize: 13 }}>{mensagemSalvar}</span>}
+        </div>
+      )}
+
+      {layoutSalvo && (
+        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
+          <button type="button" onClick={() => void gravarCarimbo()} disabled={gravando}>
+            {gravando ? "Gravando…" : "Gravar carimbo"}
+          </button>
+          {mensagemGravar && <span style={{ fontSize: 13 }}>{mensagemGravar}</span>}
+          {desenho?.carimbado && (
+            <a href={`/api/v1/desenhos/${id}/pdf-gerado`} target="_blank" rel="noreferrer">
+              Ver PDF carimbado
+            </a>
+          )}
         </div>
       )}
     </div>

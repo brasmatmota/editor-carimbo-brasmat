@@ -1,4 +1,5 @@
 """Testes do parser de planilha Excel."""
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -49,6 +50,20 @@ def test_planilha_sem_coluna_codigo_levanta_erro(tmp_path: Path) -> None:
 
     with pytest.raises(PlanilhaInvalidaError):
         ler_planilha(caminho)
+
+
+def test_celula_de_data_vira_data_sem_horario(tmp_path: Path) -> None:
+    """Regressao: openpyxl le celula de data como datetime "a meia-noite" -
+    sem tratamento, o carimbo mostraria "2026-07-31 00:00:00"."""
+    caminho = _criar_planilha(
+        tmp_path,
+        ["Codigo Interno", "Entrega"],
+        [["FE0G36455", datetime(2026, 7, 31)]],
+    )
+
+    registros = ler_planilha(caminho)
+
+    assert registros[0].entrega == "2026-07-31"
 
 
 def test_nao_deixa_arquivo_travado_apos_leitura(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ registros estruturados (codigo, pedido, item, op, quantidade, cliente,
 entrega). Nao faz matching com PDFs (ver services/matching) nem grava
 nada em banco (ver models/db) - apenas le e valida.
 """
+from datetime import date, datetime, time
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -118,6 +119,15 @@ def ler_planilha(caminho: Path) -> list[RegistroExcel]:
 def _como_texto(valor: object | None) -> str | None:
     if valor is None:
         return None
+    if isinstance(valor, datetime):
+        # Celulas de data no Excel viram datetime "a meia-noite" no
+        # openpyxl mesmo quando so a data importa (ex: "Entrega") - sem
+        # isso, o carimbo mostraria "2026-07-31 00:00:00" em vez da data.
+        if valor.time() == time.min:
+            return valor.date().isoformat()
+        return valor.isoformat(sep=" ")
+    if isinstance(valor, date):
+        return valor.isoformat()
     return str(valor).strip()
 
 

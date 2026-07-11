@@ -11,6 +11,7 @@ import app.models  # noqa: F401 - registra os models em Base.metadata
 from app.api.v1.router import api_router
 from app.core.config import get_settings
 from app.db.base import Base
+from app.db.schema_sync import sincronizar_colunas_faltantes
 from app.db.session import engine
 
 settings = get_settings()
@@ -22,6 +23,7 @@ app = FastAPI(title=settings.app_name)
 # Se o schema comecar a mudar com frequencia ou o banco for para
 # PostgreSQL em producao, migrar para Alembic.
 Base.metadata.create_all(bind=engine)
+sincronizar_colunas_faltantes(engine)
 
 app.add_middleware(
     CORSMiddleware,

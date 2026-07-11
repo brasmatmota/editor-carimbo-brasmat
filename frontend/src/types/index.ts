@@ -45,6 +45,7 @@ export interface Desenho {
   entrega: string | null;
   nome_arquivo_pdf: string | null;
   encontrado: boolean;
+  carimbado: boolean;
 }
 
 /** Espelha LayoutRead (backend/app/schemas/layout.py). */

@@ -15,3 +15,4 @@ class DesenhoRead(BaseModel):
     entrega: str | None
     nome_arquivo_pdf: str | None
     encontrado: bool
+    carimbado: bool

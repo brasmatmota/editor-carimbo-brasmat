@@ -20,6 +20,8 @@ from app.schemas.desenho import DesenhoRead
 from app.schemas.layout import LayoutEntrada, LayoutRead
 from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
 from app.services.matching.drawing_matcher import associar
+from app.services.pdf.pdf_writer import gravar_carimbo
+from app.stamp.schema import template_padrao
 
 router = APIRouter()
 
@@ -129,3 +131,66 @@ def salvar_layout(
     db.commit()
     db.refresh(layout)
     return layout
+
+
+def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
+    """Monta os valores do template a partir dos dados ja persistidos do
+    desenho - nao ha campo de observacoes vindo do Excel, entao fica vazio.
+    """
+    return {
+        "codigo": desenho.codigo_interno,
+        "pedido": desenho.pedido or "",
+        "item": desenho.item or "",
+        "op": desenho.op or "",
+        "quantidade": "" if desenho.quantidade is None else str(desenho.quantidade),
+        "cliente": desenho.cliente or "",
+        "entrega": desenho.entrega or "",
+        "observacoes": "",
+    }
+
+
+@router.post("/{desenho_id}/gravar", summary="Grava o carimbo no PDF e salva em generated/")
+def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRead:
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None or desenho.nome_arquivo_pdf is None:
+        raise HTTPException(404, "Desenho nao encontrado ou sem PDF associado.")
+
+    layout = db.query(Layout).filter(Layout.desenho_id == desenho_id).first()
+    if layout is None:
+        raise HTTPException(400, "Salve a posicao do carimbo antes de gravar.")
+
+    settings = get_settings()
+    caminho_entrada = settings.uploads_dir / "pdfs" / desenho.nome_arquivo_pdf
+    if not caminho_entrada.is_file():
+        raise HTTPException(404, "Arquivo PDF original nao existe mais em disco.")
+
+    caminho_saida = settings.generated_dir / desenho.nome_arquivo_pdf
+    posicao = {
+        "pagina": layout.pagina,
+        "x": layout.x,
+        "y": layout.y,
+        "largura": layout.largura,
+        "altura": layout.altura,
+    }
+
+    gravar_carimbo(
+        caminho_entrada, caminho_saida, template_padrao(), _valores_do_desenho(desenho), posicao
+    )
+
+    desenho.carimbado = True
+    db.commit()
+    db.refresh(desenho)
+    return desenho
+
+
+@router.get("/{desenho_id}/pdf-gerado", summary="Retorna os bytes do PDF ja carimbado")
+def obter_pdf_gerado(desenho_id: int, db: Session = Depends(get_db)) -> FileResponse:
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None or not desenho.carimbado or desenho.nome_arquivo_pdf is None:
+        raise HTTPException(404, "Este desenho ainda nao foi carimbado.")
+
+    caminho = get_settings().generated_dir / desenho.nome_arquivo_pdf
+    if not caminho.is_file():
+        raise HTTPException(404, "Arquivo gerado nao existe mais em disco.")
+
+    return FileResponse(caminho, media_type="application/pdf")
