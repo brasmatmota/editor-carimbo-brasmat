@@ -51,6 +51,60 @@ def test_reconhece_nomes_reais_de_coluna_do_erp_do_cliente(tmp_path: Path) -> No
     assert registros[0].quantidade == 1.0
 
 
+def test_extrai_cliente_e_pedido_do_texto_composto_do_rastreio(tmp_path: Path) -> None:
+    """A coluna "Rastreio" do ERP do cliente nao traz so o nome do
+    cliente - e um texto livre com varios dados embutidos. Confirmado
+    com duas planilhas reais de pedidos diferentes.
+    """
+    caminho = _criar_planilha(
+        tmp_path,
+        ["Código Interno", "Rastreio"],
+        [
+            [
+                "CF072545 V",
+                "Orc.5580 - METALAC  - Ped:2607928/1 - Qtde:1 - Prev. Entrega Orc: "
+                "31/07/26 - Obs p/produção:  | ",
+            ],
+            [
+                "FE0G36455 V",
+                "Orc.5572 - ACUMENT CONTAGEM - Ped:035705/1 - Qtde:1 - Prev. Entrega "
+                "Orc: 06/11/26 - Obs p/produção:  | ",
+            ],
+        ],
+    )
+
+    registros = ler_planilha(caminho)
+
+    assert registros[0].cliente == "METALAC"
+    assert registros[0].pedido == "2607928/1"
+    assert registros[1].cliente == "ACUMENT CONTAGEM"
+    assert registros[1].pedido == "035705/1"
+
+
+def test_coluna_pedido_de_verdade_tem_prioridade_sobre_rastreio(tmp_path: Path) -> None:
+    caminho = _criar_planilha(
+        tmp_path,
+        ["Código Interno", "Pedido", "Rastreio"],
+        [["FE0G36455", "PED-MANUAL", "Orc.1 - Cliente X - Ped:999/9 - Qtde:1"]],
+    )
+
+    registros = ler_planilha(caminho)
+
+    assert registros[0].pedido == "PED-MANUAL"
+    assert registros[0].cliente == "Cliente X"
+
+
+def test_rastreio_fora_do_padrao_mantem_texto_bruto_como_cliente(tmp_path: Path) -> None:
+    caminho = _criar_planilha(
+        tmp_path, ["Código Interno", "Rastreio"], [["FE0G36455", "texto qualquer sem o padrao"]]
+    )
+
+    registros = ler_planilha(caminho)
+
+    assert registros[0].cliente == "texto qualquer sem o padrao"
+    assert registros[0].pedido is None
+
+
 def test_ignora_linhas_totalmente_vazias(tmp_path: Path) -> None:
     caminho = _criar_planilha(
         tmp_path,

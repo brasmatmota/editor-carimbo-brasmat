@@ -6,6 +6,7 @@ registros estruturados (codigo, pedido, item, os, quantidade, cliente,
 entrega). Nao faz matching com PDFs (ver services/matching) nem grava
 nada em banco (ver models/db) - apenas le e valida.
 """
+import re
 from datetime import date, datetime, time
 from pathlib import Path
 
@@ -55,6 +56,23 @@ _ALIAS_COLUNAS: dict[str, list[str]] = {
     "cliente": ["cliente", "rastreio"],
     "entrega": ["entrega", "data de entrega", "data entrega"],
 }
+
+
+# A coluna "Rastreio" deste ERP nao traz so o cliente: e um texto livre
+# com varios dados embutidos, ex:
+#   "Orc.5580 - METALAC  - Ped:2607928/1 - Qtde:1 - Prev. Entrega Orc: ..."
+# Confirmado com o cliente em duas planilhas reais de pedidos diferentes
+# (nomes de cliente com uma ou mais palavras). Se um dia vier fora desse
+# padrao, mantem o texto bruto como cliente em vez de arriscar um parse
+# errado silencioso.
+_PADRAO_RASTREIO = re.compile(r"Orc\.\S+\s*-\s*(?P<cliente>.+?)\s*-\s*Ped:(?P<pedido>\S+)")
+
+
+def _extrair_cliente_e_pedido_do_rastreio(texto: str) -> tuple[str, str | None]:
+    resultado = _PADRAO_RASTREIO.search(texto)
+    if resultado is None:
+        return texto, None
+    return resultado.group("cliente").strip(), resultado.group("pedido").strip()
 
 
 def _normalizar(texto: str) -> str:
@@ -112,14 +130,25 @@ def ler_planilha(caminho: Path) -> list[RegistroExcel]:
             if codigo is None:
                 continue
 
+            pedido_coluna = _como_texto(valor_de("pedido"))
+            cliente_bruto = _como_texto(valor_de("cliente"))
+            cliente, pedido_do_rastreio = (
+                _extrair_cliente_e_pedido_do_rastreio(cliente_bruto)
+                if cliente_bruto
+                else (None, None)
+            )
+
             registros.append(
                 RegistroExcel(
                     codigo_interno=str(codigo).strip(),
-                    pedido=_como_texto(valor_de("pedido")),
+                    # Prefere uma coluna "Pedido" de verdade quando existir;
+                    # na ausencia dela, usa o pedido/item embutido no
+                    # "Rastreio" (ja vem no formato "2607928/1").
+                    pedido=pedido_coluna or pedido_do_rastreio,
                     item=_como_texto(valor_de("item")),
                     os=_como_texto(valor_de("os")),
                     quantidade=_como_numero(valor_de("quantidade")),
-                    cliente=_como_texto(valor_de("cliente")),
+                    cliente=cliente,
                     entrega=_como_texto(valor_de("entrega")),
                 )
             )

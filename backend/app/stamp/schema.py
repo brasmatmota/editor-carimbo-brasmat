@@ -42,7 +42,7 @@ class CampoCarimbo(BaseModel):
     largura: float = Field(..., gt=0.0, le=1.0)
     altura: float = Field(..., gt=0.0, le=1.0)
     tamanho_fonte_relativo: float = Field(
-        default=0.08,
+        default=0.12,
         description="Tamanho da fonte como fracao da altura do carimbo",
     )
 
@@ -65,22 +65,33 @@ class TemplateCarimbo(BaseModel):
 def template_padrao() -> TemplateCarimbo:
     """Retorna o template inicial com os campos definidos com o cliente.
 
-    Layout de 2 linhas: codigo/pedido/os/quantidade em cima, cliente e
-    entrega embaixo. Sem campo de item separado (fica embutido no
-    pedido, ex: "2607928/1") nem de observacoes (dispensado).
+    Layout em lista vertical (uma linha por campo, largura cheia) em vez
+    de grade - sem linhas de marcacao em volta de cada campo, para a
+    fonte poder ser maior e mais legivel. Sem campo de item separado
+    (fica embutido no pedido, ex: "2607928/1") nem de observacoes
+    (dispensado).
     """
+    campos_em_ordem = [
+        ("os", "OS"),
+        ("codigo", "CÓD"),
+        ("pedido", "PED"),
+        ("quantidade", "QTD"),
+        ("cliente", "CLIENTE"),
+        ("entrega", "DATA ENTREGA"),
+    ]
+    altura_linha = 1.0 / len(campos_em_ordem)
+
     return TemplateCarimbo(
         nome="padrao",
         campos=[
-            CampoCarimbo(chave="codigo", rotulo="Código", x=0.0, y=0.0, largura=0.3, altura=0.5),
-            CampoCarimbo(chave="pedido", rotulo="Pedido", x=0.3, y=0.0, largura=0.35, altura=0.5),
-            CampoCarimbo(chave="os", rotulo="OS", x=0.65, y=0.0, largura=0.15, altura=0.5),
             CampoCarimbo(
-                chave="quantidade", rotulo="Qtd", x=0.8, y=0.0, largura=0.2, altura=0.5
-            ),
-            CampoCarimbo(chave="cliente", rotulo="Cliente", x=0.0, y=0.5, largura=0.6, altura=0.5),
-            CampoCarimbo(
-                chave="entrega", rotulo="Entrega", x=0.6, y=0.5, largura=0.4, altura=0.5
-            ),
+                chave=chave,
+                rotulo=rotulo,
+                x=0.0,
+                y=indice * altura_linha,
+                largura=1.0,
+                altura=altura_linha,
+            )
+            for indice, (chave, rotulo) in enumerate(campos_em_ordem)
         ],
     )

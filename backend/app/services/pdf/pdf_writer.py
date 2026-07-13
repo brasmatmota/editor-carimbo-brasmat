@@ -72,8 +72,6 @@ def _desenhar_campo(
     campo_altura = caixa_altura * campo.altura
     campo_rect = fitz.Rect(campo_x0, campo_y0, campo_x0 + campo_largura, campo_y0 + campo_altura)
 
-    pagina.draw_rect(campo_rect, color=(0, 0, 0), width=0.5)
-
     valor = valores.get(campo.chave, "")
     texto = f"{campo.rotulo}: {valor}" if valor else campo.rotulo
     tamanho_fonte = max(caixa_altura * campo.tamanho_fonte_relativo, _TAMANHO_FONTE_MINIMO)
@@ -86,17 +84,17 @@ def _desenhar_campo(
         campo_rect.y1 - margem,
     )
 
-    # insert_textbox nao encolhe sozinho: se o texto nao couber (nem
-    # quebrando linha) na largura da caixa, ele simplesmente nao desenha
-    # nada - falha silenciosa. Encolhe a fonte ate caber numa linha antes
-    # de desenhar, para nunca deixar um campo em branco por overflow.
-    # get_text_length() e uma estimativa - por isso reduz em passos com
-    # uma margem de seguranca, em vez de confiar num unico calculo exato.
-    while (
-        tamanho_fonte > _TAMANHO_FONTE_MINIMO
-        and fitz.get_text_length(texto, fontname="helv", fontsize=tamanho_fonte)
-        > area_texto.width * 0.92
-    ):
-        tamanho_fonte = max(tamanho_fonte * 0.9, _TAMANHO_FONTE_MINIMO)
+    # insert_textbox nao encolhe sozinho: se o texto nao couber (largura
+    # OU altura), ele nao desenha nada e devolve um numero negativo (o
+    # quanto faltou de espaco) - sem lançar erro. Em vez de estimar o
+    # tamanho certo por calculo (impreciso: fonte, "leading" entre linhas
+    # e a propria API do PyMuPDF entram na conta), tenta de verdade e
+    # reduz ate o proprio retorno confirmar que coube. Uma tentativa que
+    # falha nao desenha nada, entao repetir com fonte menor e seguro.
+    while tamanho_fonte > _TAMANHO_FONTE_MINIMO:
+        coube = pagina.insert_textbox(area_texto, texto, fontsize=tamanho_fonte, fontname="helv")
+        if coube >= 0:
+            return
+        tamanho_fonte *= 0.85
 
-    pagina.insert_textbox(area_texto, texto, fontsize=tamanho_fonte, fontname="helv")
+    pagina.insert_textbox(area_texto, texto, fontsize=_TAMANHO_FONTE_MINIMO, fontname="helv")
