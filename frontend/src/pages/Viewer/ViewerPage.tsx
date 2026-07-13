@@ -40,6 +40,7 @@ export function ViewerPage() {
 
   const [gravando, setGravando] = useState(false);
   const [mensagemGravar, setMensagemGravar] = useState<string | null>(null);
+  const [verGerado, setVerGerado] = useState(false);
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
@@ -64,9 +65,11 @@ export function ViewerPage() {
   useEffect(() => {
     let cancelado = false;
     setErro(null);
+    setNumPaginas(0);
 
+    const caminho = verGerado ? "pdf-gerado" : "pdf";
     pdfjsLib
-      .getDocument({ url: `/api/v1/desenhos/${id}/pdf` })
+      .getDocument({ url: `/api/v1/desenhos/${id}/${caminho}` })
       .promise.then((documento) => {
         if (cancelado) return;
         documentoRef.current = documento;
@@ -80,7 +83,7 @@ export function ViewerPage() {
     return () => {
       cancelado = true;
     };
-  }, [id]);
+  }, [id, verGerado]);
 
   useEffect(() => {
     const documento = documentoRef.current;
@@ -107,7 +110,7 @@ export function ViewerPage() {
   }, [paginaAtual, numPaginas]);
 
   const paginaDoCarimbo = layoutSalvo?.pagina ?? paginaAtual;
-  const mostrarCaixa = numPaginas > 0 && paginaAtual === paginaDoCarimbo;
+  const mostrarCaixa = !verGerado && numPaginas > 0 && paginaAtual === paginaDoCarimbo;
 
   async function salvarPosicao() {
     setSalvando(true);
@@ -138,6 +141,7 @@ export function ViewerPage() {
       const atualizado = await apiPost<Desenho>(`/desenhos/${id}/gravar`);
       setDesenho(atualizado);
       setMensagemGravar("Carimbo gravado.");
+      setVerGerado(true);
     } catch (erro) {
       setMensagemGravar(erro instanceof ApiError ? erro.message : "Falha ao gravar o carimbo.");
     } finally {
@@ -154,6 +158,11 @@ export function ViewerPage() {
       <h1 style={{ marginBottom: 4 }}>{desenho?.codigo_interno ?? `Desenho #${id}`}</h1>
       {desenho?.cliente && (
         <p style={{ color: "#6b7280", marginBottom: 16 }}>{desenho.cliente}</p>
+      )}
+      {verGerado && (
+        <p style={{ color: "#15803d", fontSize: 13, marginBottom: 12 }}>
+          Mostrando o PDF já carimbado.
+        </p>
       )}
 
       {erro && <p style={{ color: "#b91c1c" }}>{erro}</p>}
@@ -212,9 +221,9 @@ export function ViewerPage() {
           </button>
           {mensagemGravar && <span style={{ fontSize: 13 }}>{mensagemGravar}</span>}
           {desenho?.carimbado && (
-            <a href={`/api/v1/desenhos/${id}/pdf-gerado`} target="_blank" rel="noreferrer">
-              Ver PDF carimbado
-            </a>
+            <button type="button" onClick={() => setVerGerado((atual) => !atual)}>
+              {verGerado ? "Ver original" : "Ver PDF carimbado"}
+            </button>
           )}
         </div>
       )}
