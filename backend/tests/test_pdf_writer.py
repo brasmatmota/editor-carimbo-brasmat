@@ -64,5 +64,5 @@ def test_campo_sem_valor_mostra_apenas_o_rotulo(tmp_path: Path, posicao_padrao: 
     texto = documento[0].get_text()
     documento.close()
 
-    assert "Observações" in texto
-    assert "Observações:" not in texto  # sem valor, nao deve ter o ":"
+    assert "OS" in texto
+    assert "OS:" not in texto  # sem valor, nao deve ter o ":"

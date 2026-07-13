@@ -2,7 +2,7 @@
 Leitura e parsing da planilha Excel exportada do ERP.
 
 Responsabilidade unica: transformar o arquivo .xlsx em uma lista de
-registros estruturados (codigo, pedido, item, op, quantidade, cliente,
+registros estruturados (codigo, pedido, item, os, quantidade, cliente,
 entrega). Nao faz matching com PDFs (ver services/matching) nem grava
 nada em banco (ver models/db) - apenas le e valida.
 """
@@ -19,7 +19,7 @@ class RegistroExcel(BaseModel):
     codigo_interno: str
     pedido: str | None = None
     item: str | None = None
-    op: str | None = None
+    os: str | None = None
     quantidade: float | None = None
     cliente: str | None = None
     entrega: str | None = None
@@ -32,14 +32,27 @@ class PlanilhaInvalidaError(Exception):
 # Mapeia nome do campo -> possiveis nomes de cabecalho na planilha do ERP.
 # Mantido como lista (nao dict 1:1) porque o ERP pode variar o texto exato
 # do cabecalho entre exportacoes; comparar por nome evita depender da
-# posicao fixa da coluna.
+# posicao fixa da coluna. Os nomes reais vieram do ERP do proprio cliente
+# (nao seguem nomenclatura generica): "OS" fica na coluna "Nº Serviço" e
+# "Quantidade" na coluna "Qtde Solicitada". Cliente e Pedido/Item nao tem
+# coluna propria - vem embutidos no texto livre da coluna "Rastreio" (ver
+# services/matching ou onde essa extracao for implementada).
 _ALIAS_COLUNAS: dict[str, list[str]] = {
     "codigo_interno": ["codigo interno", "codigo", "código interno", "código"],
     "pedido": ["pedido"],
     "item": ["item"],
-    "op": ["op", "ordem de producao", "ordem de produção"],
-    "quantidade": ["quantidade", "qtd", "qtde"],
-    "cliente": ["cliente"],
+    "os": [
+        "os",
+        "nº serviço",
+        "n° serviço",
+        "no serviço",
+        "numero serviço",
+        "número serviço",
+        "nº de serviço",
+        "n° de serviço",
+    ],
+    "quantidade": ["quantidade", "qtd", "qtde", "quantidade solicitada", "qtde solicitada"],
+    "cliente": ["cliente", "rastreio"],
     "entrega": ["entrega", "data de entrega", "data entrega"],
 }
 
@@ -104,7 +117,7 @@ def ler_planilha(caminho: Path) -> list[RegistroExcel]:
                     codigo_interno=str(codigo).strip(),
                     pedido=_como_texto(valor_de("pedido")),
                     item=_como_texto(valor_de("item")),
-                    op=_como_texto(valor_de("op")),
+                    os=_como_texto(valor_de("os")),
                     quantidade=_como_numero(valor_de("quantidade")),
                     cliente=_como_texto(valor_de("cliente")),
                     entrega=_como_texto(valor_de("entrega")),

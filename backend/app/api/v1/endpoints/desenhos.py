@@ -6,6 +6,7 @@ e persistir o resultado. Nao le nem escreve arquivos PDF (isso e
 services/pdf) e nao faz a leitura/matching em si (delega aos services
 correspondentes) - apenas coordena e grava no banco.
 """
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -67,7 +68,7 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
 
         desenho.pedido = resultado.registro.pedido
         desenho.item = resultado.registro.item
-        desenho.op = resultado.registro.op
+        desenho.os = resultado.registro.os
         desenho.quantidade = resultado.registro.quantidade
         desenho.cliente = resultado.registro.cliente
         desenho.entrega = resultado.registro.entrega
@@ -133,19 +134,53 @@ def salvar_layout(
     return layout
 
 
-def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
-    """Monta os valores do template a partir dos dados ja persistidos do
-    desenho - nao ha campo de observacoes vindo do Excel, entao fica vazio.
+# O desenho deve mostrar a entrega com alguns dias de antecipacao (prazo
+# interno de seguranca) em vez da data real combinada com o cliente.
+_DIAS_ANTECIPACAO_ENTREGA = 7
+
+
+def _formatar_pedido(desenho: Desenho) -> str:
+    """Combina pedido + item num unico valor (ex: "2607928/1") - o
+    carimbo nao tem mais uma caixa separada para o item.
     """
+    if not desenho.pedido:
+        return ""
+    if desenho.item:
+        return f"{desenho.pedido}/{desenho.item}"
+    return desenho.pedido
+
+
+def _formatar_quantidade(desenho: Desenho) -> str:
+    if desenho.quantidade is None:
+        return ""
+    if desenho.quantidade == int(desenho.quantidade):
+        return str(int(desenho.quantidade))
+    return str(desenho.quantidade)
+
+
+def _formatar_entrega(desenho: Desenho) -> str:
+    """Antecipa a data em _DIAS_ANTECIPACAO_ENTREGA dias e formata no
+    padrao brasileiro (DD/MM/AAAA)."""
+    if not desenho.entrega:
+        return ""
+    try:
+        data = datetime.strptime(desenho.entrega, "%Y-%m-%d").date()
+    except ValueError:
+        return desenho.entrega  # formato inesperado - mostra como veio, nao quebra a gravacao
+
+    data_no_carimbo = data - timedelta(days=_DIAS_ANTECIPACAO_ENTREGA)
+    return data_no_carimbo.strftime("%d/%m/%Y")
+
+
+def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
+    """Monta os valores do template a partir dos dados ja persistidos do desenho."""
     return {
         "codigo": desenho.codigo_interno,
-        "pedido": desenho.pedido or "",
-        "item": desenho.item or "",
-        "op": desenho.op or "",
-        "quantidade": "" if desenho.quantidade is None else str(desenho.quantidade),
+        "pedido": _formatar_pedido(desenho),
+        "os": desenho.os or "",
+        "quantidade": _formatar_quantidade(desenho),
         "cliente": desenho.cliente or "",
-        "entrega": desenho.entrega or "",
-        "observacoes": "",
+        "entrega": _formatar_entrega(desenho),
     }
 
 

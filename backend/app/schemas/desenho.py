@@ -9,7 +9,7 @@ class DesenhoRead(BaseModel):
     codigo_interno: str
     pedido: str | None
     item: str | None
-    op: str | None
+    os: str | None
     quantidade: float | None
     cliente: str | None
     entrega: str | None

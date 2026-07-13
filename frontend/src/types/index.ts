@@ -27,7 +27,7 @@ export interface RegistroExcel {
   codigo_interno: string;
   pedido: string | null;
   item: string | null;
-  op: string | null;
+  os: string | null;
   quantidade: number | null;
   cliente: string | null;
   entrega: string | null;
@@ -39,7 +39,7 @@ export interface Desenho {
   codigo_interno: string;
   pedido: string | null;
   item: string | null;
-  op: string | null;
+  os: string | null;
   quantidade: number | null;
   cliente: string | null;
   entrega: string | null;

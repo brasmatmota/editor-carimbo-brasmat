@@ -50,9 +50,10 @@ class CampoCarimbo(BaseModel):
 class TemplateCarimbo(BaseModel):
     """Template completo do carimbo: dimensoes base e lista de campos.
 
-    Campos iniciais previstos pelo projeto: codigo, pedido, item, op,
-    quantidade, cliente, entrega, observacoes. Novos campos devem ser
-    adicionados aqui, sem necessidade de alterar a logica de renderizacao.
+    Campos do template padrao: codigo, pedido (ja inclui o item, ex:
+    "2607928/1"), os, quantidade, cliente, entrega. Novos campos devem
+    ser adicionados aqui, sem necessidade de alterar a logica de
+    renderizacao.
     """
 
     nome: str
@@ -62,19 +63,24 @@ class TemplateCarimbo(BaseModel):
 
 
 def template_padrao() -> TemplateCarimbo:
-    """Retorna o template inicial com os campos definidos no briefing do projeto."""
+    """Retorna o template inicial com os campos definidos com o cliente.
+
+    Layout de 2 linhas: codigo/pedido/os/quantidade em cima, cliente e
+    entrega embaixo. Sem campo de item separado (fica embutido no
+    pedido, ex: "2607928/1") nem de observacoes (dispensado).
+    """
     return TemplateCarimbo(
         nome="padrao",
         campos=[
-            CampoCarimbo(chave="codigo", rotulo="Código", x=0.0, y=0.0, largura=0.3, altura=0.25),
-            CampoCarimbo(chave="pedido", rotulo="Pedido", x=0.3, y=0.0, largura=0.2, altura=0.25),
-            CampoCarimbo(chave="item", rotulo="Item", x=0.5, y=0.0, largura=0.15, altura=0.25),
-            CampoCarimbo(chave="op", rotulo="OP", x=0.65, y=0.0, largura=0.15, altura=0.25),
-            CampoCarimbo(chave="quantidade", rotulo="Qtd", x=0.8, y=0.0, largura=0.2, altura=0.25),
-            CampoCarimbo(chave="cliente", rotulo="Cliente", x=0.0, y=0.25, largura=0.5, altura=0.25),
-            CampoCarimbo(chave="entrega", rotulo="Entrega", x=0.5, y=0.25, largura=0.5, altura=0.25),
+            CampoCarimbo(chave="codigo", rotulo="Código", x=0.0, y=0.0, largura=0.3, altura=0.5),
+            CampoCarimbo(chave="pedido", rotulo="Pedido", x=0.3, y=0.0, largura=0.35, altura=0.5),
+            CampoCarimbo(chave="os", rotulo="OS", x=0.65, y=0.0, largura=0.15, altura=0.5),
             CampoCarimbo(
-                chave="observacoes", rotulo="Observações", x=0.0, y=0.5, largura=1.0, altura=0.5
+                chave="quantidade", rotulo="Qtd", x=0.8, y=0.0, largura=0.2, altura=0.5
+            ),
+            CampoCarimbo(chave="cliente", rotulo="Cliente", x=0.0, y=0.5, largura=0.6, altura=0.5),
+            CampoCarimbo(
+                chave="entrega", rotulo="Entrega", x=0.6, y=0.5, largura=0.4, altura=0.5
             ),
         ],
     )

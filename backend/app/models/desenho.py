@@ -21,7 +21,7 @@ class Desenho(Base):
     codigo_interno: Mapped[str] = mapped_column(String, unique=True, index=True)
     pedido: Mapped[str | None] = mapped_column(String, nullable=True)
     item: Mapped[str | None] = mapped_column(String, nullable=True)
-    op: Mapped[str | None] = mapped_column(String, nullable=True)
+    os: Mapped[str | None] = mapped_column(String, nullable=True)
     quantidade: Mapped[float | None] = mapped_column(Float, nullable=True)
     cliente: Mapped[str | None] = mapped_column(String, nullable=True)
     entrega: Mapped[str | None] = mapped_column(String, nullable=True)

@@ -138,6 +138,16 @@ export function ViewerPage() {
     setGravando(true);
     setMensagemGravar(null);
     try {
+      // Sempre salva a posicao atual antes de gravar - sem isso, mover a
+      // caixa e gravar direto (sem clicar em "Salvar posição" primeiro)
+      // desenhava o carimbo no ultimo layout salvo, nao no que estava
+      // sendo mostrado na tela.
+      const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, {
+        pagina: paginaAtual,
+        ...caixa,
+      });
+      setLayoutSalvo(layout);
+
       const atualizado = await apiPost<Desenho>(`/desenhos/${id}/gravar`);
       setDesenho(atualizado);
       setMensagemGravar("Carimbo gravado.");
