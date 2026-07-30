@@ -6,11 +6,11 @@ e persistir o resultado. Nao le nem escreve arquivos PDF (isso e
 services/pdf) e nao faz a leitura/matching em si (delega aos services
 correspondentes) - apenas coordena e grava no banco.
 """
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -22,6 +22,8 @@ from app.schemas.layout import LayoutEntrada, LayoutRead
 from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
 from app.services.matching.drawing_matcher import associar
 from app.services.pdf.pdf_writer import gravar_carimbo
+from app.services.producao.agrupamento import mesclar_pdfs, montar_zip
+from app.services.producao.cor_impressao import calcular_cor_impressao
 from app.stamp.schema import template_padrao
 
 router = APIRouter()
@@ -85,12 +87,13 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
     for desenho in desenhos:
         db.refresh(desenho)
 
-    return desenhos
+    return [_para_leitura(desenho) for desenho in desenhos]
 
 
 @router.get("", summary="Lista os desenhos ja processados")
 def listar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
-    return db.query(Desenho).order_by(Desenho.codigo_interno).all()
+    desenhos = db.query(Desenho).order_by(Desenho.codigo_interno).all()
+    return [_para_leitura(desenho) for desenho in desenhos]
 
 
 @router.get("/{desenho_id}/pdf", summary="Retorna os bytes do PDF associado ao desenho")
@@ -158,18 +161,64 @@ def _formatar_quantidade(desenho: Desenho) -> str:
     return str(desenho.quantidade)
 
 
-def _formatar_entrega(desenho: Desenho) -> str:
-    """Antecipa a data em _DIAS_ANTECIPACAO_ENTREGA dias e formata no
-    padrao brasileiro (DD/MM/AAAA)."""
+def _data_entrega_no_carimbo(desenho: Desenho) -> date | None:
+    """Data de entrega com a antecipacao de seguranca ja aplicada -
+    a mesma data que sai impressa no campo "DATA ENTREGA" do carimbo.
+    Reaproveitada tambem pela cor de impressao (PCP), para a cor do
+    papel sempre bater com a data que a producao le no desenho.
+    """
     if not desenho.entrega:
-        return ""
+        return None
     try:
         data = datetime.strptime(desenho.entrega, "%Y-%m-%d").date()
     except ValueError:
-        return desenho.entrega  # formato inesperado - mostra como veio, nao quebra a gravacao
+        return None  # formato inesperado - _formatar_entrega mostra o valor cru, sem quebrar a gravacao
 
-    data_no_carimbo = data - timedelta(days=_DIAS_ANTECIPACAO_ENTREGA)
-    return data_no_carimbo.strftime("%d/%m/%Y")
+    return data - timedelta(days=_DIAS_ANTECIPACAO_ENTREGA)
+
+
+def _formatar_entrega(desenho: Desenho) -> str:
+    """Formata a data de entrega (ja antecipada) no padrao brasileiro
+    (DD/MM/AAAA) para exibicao no carimbo."""
+    data_no_carimbo = _data_entrega_no_carimbo(desenho)
+    if data_no_carimbo is not None:
+        return data_no_carimbo.strftime("%d/%m/%Y")
+    return desenho.entrega or ""
+
+
+def _cor_impressao(desenho: Desenho) -> str | None:
+    data_no_carimbo = _data_entrega_no_carimbo(desenho)
+    if data_no_carimbo is None:
+        return None
+    return calcular_cor_impressao(data_no_carimbo).value
+
+
+def _para_leitura(desenho: Desenho) -> DesenhoRead:
+    leitura = DesenhoRead.model_validate(desenho)
+    leitura.cor_impressao = _cor_impressao(desenho)
+    return leitura
+
+
+def _caminhos_carimbados_por_cor(db: Session, cor: str | None) -> list[Path]:
+    """Caminhos dos PDFs ja carimbados (gerados) que casam com a cor de
+    impressao pedida - ou de todos, se `cor` for None. So inclui
+    arquivos que realmente existem em disco (um desenho marcado como
+    carimbado cujo arquivo tenha sido apagado nao deve derrubar o
+    agrupamento inteiro).
+    """
+    settings = get_settings()
+    desenhos = db.query(Desenho).filter(Desenho.carimbado.is_(True)).all()
+
+    caminhos: list[Path] = []
+    for desenho in desenhos:
+        if not desenho.nome_arquivo_pdf:
+            continue
+        if cor is not None and _cor_impressao(desenho) != cor:
+            continue
+        caminho = settings.generated_dir / desenho.nome_arquivo_pdf
+        if caminho.is_file():
+            caminhos.append(caminho)
+    return caminhos
 
 
 def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
@@ -215,7 +264,7 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
     desenho.carimbado = True
     db.commit()
     db.refresh(desenho)
-    return desenho
+    return _para_leitura(desenho)
 
 
 @router.get("/{desenho_id}/pdf-gerado", summary="Retorna os bytes do PDF ja carimbado")
@@ -229,3 +278,34 @@ def obter_pdf_gerado(desenho_id: int, db: Session = Depends(get_db)) -> FileResp
         raise HTTPException(404, "Arquivo gerado nao existe mais em disco.")
 
     return FileResponse(caminho, media_type="application/pdf")
+
+
+def _nome_arquivo_agrupado(cor: str | None, extensao: str) -> str:
+    sufixo = f"_{cor.lower()}" if cor else "_todos"
+    return f"desenhos_carimbados{sufixo}.{extensao}"
+
+
+@router.get("/zip", summary="Baixa um ZIP com os desenhos carimbados, opcionalmente filtrando por cor")
+def baixar_zip(cor: str | None = None, db: Session = Depends(get_db)) -> Response:
+    caminhos = _caminhos_carimbados_por_cor(db, cor)
+    if not caminhos:
+        raise HTTPException(404, "Nenhum desenho carimbado encontrado para esse filtro.")
+
+    return Response(
+        content=montar_zip(caminhos),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{_nome_arquivo_agrupado(cor, "zip")}"'},
+    )
+
+
+@router.get("/imprimir", summary="PDF unico com os desenhos carimbados mesclados, opcionalmente filtrando por cor")
+def imprimir_agrupado(cor: str | None = None, db: Session = Depends(get_db)) -> Response:
+    caminhos = _caminhos_carimbados_por_cor(db, cor)
+    if not caminhos:
+        raise HTTPException(404, "Nenhum desenho carimbado encontrado para esse filtro.")
+
+    return Response(
+        content=mesclar_pdfs(caminhos),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{_nome_arquivo_agrupado(cor, "pdf")}"'},
+    )

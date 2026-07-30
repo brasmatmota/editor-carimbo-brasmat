@@ -21,6 +21,7 @@ uploads/*
 generated/*
 !uploads/.gitkeep
 !generated/.gitkeep
+logs/
 
 # Editor/OS
 .vscode/

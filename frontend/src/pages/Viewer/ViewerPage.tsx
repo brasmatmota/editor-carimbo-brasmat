@@ -235,6 +235,20 @@ export function ViewerPage() {
               {verGerado ? "Ver original" : "Ver PDF carimbado"}
             </button>
           )}
+          {desenho?.carimbado && (
+            // download (em vez de target="_blank") evita que o navegador
+            // tente renderizar o PDF no visualizador nativo dele - isso ja
+            // causou tela preta com PyMuPDF em producao (ver 8fad30f).
+            // Forcando o download, o usuario abre com o app de PDF padrao
+            // do sistema, que imprime o arquivo de verdade.
+            <a
+              href={`/api/v1/desenhos/${id}/pdf-gerado`}
+              download={desenho.nome_arquivo_pdf ?? undefined}
+              style={{ fontSize: 13 }}
+            >
+              Baixar PDF (para imprimir)
+            </a>
+          )}
         </div>
       )}
     </div>

@@ -13,3 +13,24 @@ body {
   background-color: #f5f6f8;
   color: #1a1d21;
 }
+
+/* Impressao em lote (ImprimirPage): esconde a interface do app e
+   quebra pagina entre cada desenho, mostrando so o conteudo dos PDFs. */
+@media print {
+  header,
+  .sem-impressao {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  .pagina-impressao {
+    page-break-after: always;
+  }
+
+  .pagina-impressao:last-child {
+    page-break-after: auto;
+  }
+}

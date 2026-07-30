@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
 import { UploadCard } from "@/components/upload/UploadCard";
 import { apiGet, apiPost, apiUpload, ApiError } from "@/services/api/client";
@@ -71,8 +72,14 @@ export function HomePage() {
   }
 
   useEffect(() => {
-    const pronto = registros !== null && registros.length > 0 && (arquivosSalvos?.length ?? 0) > 0;
-    if (!pronto) {
+    // Dispara ao enviar QUALQUER um dos dois (planilha ou PDFs), nao so
+    // quando os dois acontecem na mesma visita a pagina - o backend ja
+    // usa a planilha mais recente salva em disco, entao enviar so um
+    // PDF novo (com a planilha de uma sessao anterior) tem que
+    // reprocessar do mesmo jeito. Sem isso, adicionar um PDF depois de
+    // recarregar a pagina nao atualizava a tabela de desenhos.
+    const houveEnvio = registros !== null || (arquivosSalvos?.length ?? 0) > 0;
+    if (!houveEnvio) {
       return;
     }
 
@@ -137,6 +144,7 @@ export function HomePage() {
           <>
             <h2 style={{ fontSize: 16, marginBottom: 8 }}>Desenhos encontrados</h2>
             <DesenhosList desenhos={desenhos} />
+            <AgruparImpressao desenhos={desenhos} />
           </>
         )}
       </div>

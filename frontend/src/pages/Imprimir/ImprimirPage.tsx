@@ -1,0 +1,131 @@
+import * as pdfjsLib from "pdfjs-dist";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { useEffect, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+/**
+ * Impressao em lote: mescla todos os desenhos ja carimbados de uma cor
+ * (ou todos, se `cor` for "todos") num unico PDF multi-pagina no
+ * backend, e renderiza cada pagina aqui via PDF.js - a mesma lib ja
+ * usada no ViewerPage, para evitar o bug de tela preta do visualizador
+ * nativo do navegador com PDFs re-salvos pelo PyMuPDF (ver
+ * ViewerPage.tsx e o commit 8fad30f). O botao "Imprimir" chama o
+ * dialogo nativo do navegador (window.print), que manda todas as
+ * paginas renderizadas pra impressora numa unica acao.
+ */
+export function ImprimirPage() {
+  const { cor } = useParams<{ cor: string }>();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const documentoRef = useRef<PDFDocumentProxy | null>(null);
+
+  const [numPaginas, setNumPaginas] = useState(0);
+  const [erro, setErro] = useState<string | null>(null);
+  const [carregando, setCarregando] = useState(true);
+
+  useEffect(() => {
+    let cancelado = false;
+    setErro(null);
+    setCarregando(true);
+    setNumPaginas(0);
+
+    const parametro = cor && cor !== "todos" ? `?cor=${encodeURIComponent(cor)}` : "";
+    pdfjsLib
+      .getDocument({ url: `/api/v1/desenhos/imprimir${parametro}` })
+      .promise.then((documento) => {
+        if (cancelado) return;
+        documentoRef.current = documento;
+        setNumPaginas(documento.numPages);
+      })
+      .catch(() => {
+        if (!cancelado) {
+          setErro(
+            cor && cor !== "todos"
+              ? `Nenhum desenho carimbado encontrado para a cor ${cor}.`
+              : "Nenhum desenho carimbado encontrado."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelado) setCarregando(false);
+      });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [cor]);
+
+  useEffect(() => {
+    const documento = documentoRef.current;
+    const container = containerRef.current;
+    if (!documento || !container || numPaginas === 0) {
+      return;
+    }
+
+    let cancelado = false;
+    container.innerHTML = "";
+
+    (async () => {
+      for (let numero = 1; numero <= documento.numPages; numero++) {
+        if (cancelado) return;
+        const pagina = await documento.getPage(numero);
+        const viewport = pagina.getViewport({ scale: 2 });
+
+        const canvas = document.createElement("canvas");
+        canvas.className = "pagina-impressao";
+        canvas.style.display = "block";
+        canvas.style.width = "100%";
+        canvas.style.maxWidth = "900px";
+        canvas.style.marginBottom = "16px";
+        canvas.style.border = "1px solid #e2e4e8";
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+
+        const contexto = canvas.getContext("2d");
+        if (!contexto) continue;
+        await pagina.render({ canvasContext: contexto, viewport, canvas }).promise;
+        if (!cancelado) container.appendChild(canvas);
+      }
+    })();
+
+    return () => {
+      cancelado = true;
+    };
+  }, [numPaginas]);
+
+  return (
+    <div>
+      <p className="sem-impressao" style={{ marginBottom: 16 }}>
+        <Link to="/">← Voltar para a lista</Link>
+      </p>
+
+      <h1 className="sem-impressao" style={{ marginBottom: 4 }}>
+        Imprimir {cor && cor !== "todos" ? `— ${cor}` : "— todos"}
+      </h1>
+
+      {carregando && (
+        <p className="sem-impressao" style={{ color: "#6b7280" }}>
+          Carregando…
+        </p>
+      )}
+      {erro && (
+        <p className="sem-impressao" style={{ color: "#b91c1c" }}>
+          {erro}
+        </p>
+      )}
+
+      {numPaginas > 0 && (
+        <>
+          <div className="sem-impressao" style={{ marginBottom: 16 }}>
+            <button type="button" onClick={() => window.print()}>
+              Imprimir {numPaginas} desenho(s)
+            </button>
+          </div>
+          <div ref={containerRef} />
+        </>
+      )}
+    </div>
+  );
+}

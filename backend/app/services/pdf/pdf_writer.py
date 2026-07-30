@@ -7,14 +7,28 @@ desenhar o carimbo (linhas, textos, bordas) diretamente no PDF via
 PyMuPDF. Este modulo NUNCA decide a posicao - apenas recebe a posicao
 ja validada pelo usuario e desenha.
 """
+from datetime import datetime
 from pathlib import Path
 
 import fitz
 
+from app.stamp.layout import estimar_linhas
 from app.stamp.schema import TemplateCarimbo
 
-_MARGEM_INTERNA_PONTOS = 2.0
+_MARGEM_INTERNA_PONTOS = 1.5
 _TAMANHO_FONTE_MINIMO = 4.0
+_BORDA_TRACEJADA = "[3 3] 0"
+_FRACAO_ALTURA_LINHA_PADRAO = 0.6
+# insert_textbox precisa de ~1.67x o tamanho da fonte de altura pra
+# caber uma linha (medido empiricamente com fitz - bem mais que o
+# "espacamento simples" ingenuo de 1.2x) - 1.75x da uma folga pequena
+# de seguranca em cima disso.
+_ESPACAMENTO_ENTRE_LINHAS = 1.75
+_FATOR_ENCOLHER_FONTE = 0.92
+_TAMANHO_FONTE_RODAPE = 5.0
+_ESPACO_RODAPE_BORDA_PONTOS = 1.5
+_ALTURA_RODAPE_PONTOS = _TAMANHO_FONTE_RODAPE * _ESPACAMENTO_ENTRE_LINHAS
+_MAX_TENTATIVAS_ENCAIXE = 60
 
 
 def gravar_carimbo(
@@ -28,9 +42,9 @@ def gravar_carimbo(
 
     `posicao` traz "pagina" (1-indexado) e x/y/largura/altura relativos
     (0.0-1.0) a pagina - a mesma convencao usada pela caixa editavel no
-    frontend. Cada campo do template e posicionado, por sua vez, como
-    fracao da caixa do carimbo (nao da pagina), o que garante escala
-    proporcional ao tamanho escolhido pelo usuario.
+    frontend. Os campos do template, por sua vez, sao encaixados dentro
+    da caixa do carimbo (nao da pagina) conforme o formato dela, o que
+    garante escala proporcional ao tamanho escolhido pelo usuario.
     """
     documento = fitz.open(caminho_pdf_entrada)
     try:
@@ -42,14 +56,32 @@ def gravar_carimbo(
         caixa_largura = largura_pagina * posicao["largura"]
         caixa_altura = altura_pagina * posicao["altura"]
 
+        # Desenhos tecnicos as vezes tem a pagina com /Rotate != 0 (ex:
+        # exportacao em retrato girada pra exibir em paisagem). page.rect
+        # ja reflete essa rotacao (o que bate com o que o usuario ve e
+        # posiciona no frontend), mas draw_rect/insert_textbox trabalham
+        # no sistema de coordenadas CRU da pagina (pre-rotacao) - sem
+        # aplicar derotation_matrix, o carimbo era inserido fora da area
+        # visivel e nunca aparecia. Ver tambem _desenhar_campo.
         pagina.draw_rect(
-            fitz.Rect(caixa_x0, caixa_y0, caixa_x0 + caixa_largura, caixa_y0 + caixa_altura),
+            fitz.Rect(caixa_x0, caixa_y0, caixa_x0 + caixa_largura, caixa_y0 + caixa_altura)
+            * pagina.derotation_matrix,
             color=(0, 0, 0),
             width=1,
+            dashes=_BORDA_TRACEJADA,
         )
 
-        for campo in template.campos:
-            _desenhar_campo(pagina, campo, valores, caixa_x0, caixa_y0, caixa_largura, caixa_altura)
+        textos = [_texto_do_campo(campo, valores) for campo in template.campos]
+        fracao_fonte = min(
+            (campo.tamanho_fonte_relativo for campo in template.campos), default=_FRACAO_ALTURA_LINHA_PADRAO
+        )
+        tamanho_fonte, retangulos_locais = _organizar_em_colunas(textos, caixa_largura, caixa_altura, fracao_fonte)
+
+        for texto, retangulo_local in zip(textos, retangulos_locais):
+            campo_rect = retangulo_local + (caixa_x0, caixa_y0, caixa_x0, caixa_y0)
+            _desenhar_campo(pagina, texto, campo_rect, tamanho_fonte)
+
+        _desenhar_rodape_data_gravacao(pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura)
 
         caminho_pdf_saida.parent.mkdir(parents=True, exist_ok=True)
         documento.save(caminho_pdf_saida)
@@ -57,44 +89,146 @@ def gravar_carimbo(
         documento.close()
 
 
-def _desenhar_campo(
-    pagina: "fitz.Page",
-    campo,
-    valores: dict[str, str],
-    caixa_x0: float,
-    caixa_y0: float,
-    caixa_largura: float,
-    caixa_altura: float,
-) -> None:
-    campo_x0 = caixa_x0 + caixa_largura * campo.x
-    campo_y0 = caixa_y0 + caixa_altura * campo.y
-    campo_largura = caixa_largura * campo.largura
-    campo_altura = caixa_altura * campo.altura
-    campo_rect = fitz.Rect(campo_x0, campo_y0, campo_x0 + campo_largura, campo_y0 + campo_altura)
-
+def _texto_do_campo(campo, valores: dict[str, str]) -> str:
     valor = valores.get(campo.chave, "")
-    texto = f"{campo.rotulo}: {valor}" if valor else campo.rotulo
-    tamanho_fonte = max(caixa_altura * campo.tamanho_fonte_relativo, _TAMANHO_FONTE_MINIMO)
+    return f"{campo.rotulo}: {valor}" if valor else campo.rotulo
 
+
+def _largura_necessaria(texto: str, tamanho_fonte: float) -> float:
+    # Margem de seguranca (10%): a quebra de linha do proprio insert_textbox
+    # pode divergir por uma fracao de ponto da estimativa de
+    # get_text_length - sem essa folga, um campo justo demais quebra no
+    # meio da palavra em vez de so encolher.
+    largura_texto = fitz.get_text_length(texto, fontname="helv", fontsize=tamanho_fonte) / 0.9
+    return largura_texto + _MARGEM_INTERNA_PONTOS * 2
+
+
+def _agrupar_em_colunas(quantidade_campos: int, linhas_por_coluna: int) -> list[list[int]]:
+    """Agrupa indices em colunas preenchidas de cima pra baixo primeiro
+    (como texto em colunas de jornal/Word): os primeiros `linhas_por_coluna`
+    campos formam a coluna 0, os proximos formam a coluna 1 a direita, e
+    assim por diante.
+    """
+    return [
+        list(range(inicio, min(inicio + linhas_por_coluna, quantidade_campos)))
+        for inicio in range(0, quantidade_campos, linhas_por_coluna)
+    ]
+
+
+def _organizar_em_colunas(
+    textos: list[str], caixa_largura: float, caixa_altura: float, fracao_fonte: float
+) -> tuple[float, list["fitz.Rect"]]:
+    """Decide o tamanho de fonte (uniforme, pra manter a cara de carimbo)
+    e a posicao de cada campo, preenchendo colunas de cima pra baixo e
+    abrindo uma nova coluna a direita quando a altura da caixa acaba -
+    igual texto fluindo em colunas. A altura de cada linha e compacta
+    (proporcional a propria fonte, tipo espacamento simples do Word),
+    entao a fonte tenta crescer ate ocupar a largura disponivel sem
+    esticar as linhas pra preencher a caixa toda - se sobrar altura, ela
+    fica em branco embaixo, ancorada no canto superior esquerdo, em vez
+    de virar espaco extra entre as linhas.
+    """
+    tamanho_fonte = max(
+        caixa_altura / max(1, estimar_linhas(len(textos), caixa_largura, caixa_altura)) * fracao_fonte,
+        _TAMANHO_FONTE_MINIMO,
+    )
+
+    colunas_de_indices: list[list[int]] = []
+    larguras_colunas: list[float] = []
+    altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
+
+    for _ in range(_MAX_TENTATIVAS_ENCAIXE):
+        altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
+        linhas_por_coluna = max(1, int(caixa_altura // altura_linha))
+
+        colunas_de_indices = _agrupar_em_colunas(len(textos), linhas_por_coluna)
+        larguras_colunas = [
+            max(_largura_necessaria(textos[indice], tamanho_fonte) for indice in coluna)
+            for coluna in colunas_de_indices
+        ]
+
+        if sum(larguras_colunas) <= caixa_largura or tamanho_fonte <= _TAMANHO_FONTE_MINIMO:
+            break
+        tamanho_fonte = max(tamanho_fonte * _FATOR_ENCOLHER_FONTE, _TAMANHO_FONTE_MINIMO)
+
+    retangulos: list["fitz.Rect | None"] = [None] * len(textos)
+    x = 0.0
+    for coluna, largura_coluna in zip(colunas_de_indices, larguras_colunas):
+        for linha, indice in enumerate(coluna):
+            y = linha * altura_linha
+            retangulos[indice] = fitz.Rect(x, y, x + largura_coluna, y + altura_linha)
+        x += largura_coluna
+
+    return tamanho_fonte, retangulos
+
+
+def _desenhar_campo(pagina: "fitz.Page", texto: str, campo_rect: "fitz.Rect", tamanho_fonte: float) -> None:
+    # Margem so na horizontal (separa campos vizinhos e afasta da borda
+    # da caixa). Na vertical a altura da linha ja e calculada exatamente
+    # pro tamanho da fonte (_ESPACAMENTO_ENTRE_LINHAS) - tirar margem
+    # dela de novo deixava menos altura do que o insert_textbox precisa
+    # pra caber uma linha so, e nada era desenhado.
     margem = _MARGEM_INTERNA_PONTOS
     area_texto = fitz.Rect(
         campo_rect.x0 + margem,
-        campo_rect.y0 + margem,
+        campo_rect.y0,
         campo_rect.x1 - margem,
-        campo_rect.y1 - margem,
+        campo_rect.y1,
     )
+    # Rect calculado no sistema "visual" (page.rect) - convertido pro cru
+    # da pagina antes de desenhar (ver comentario em gravar_carimbo).
+    # rotate= contrarrota o texto em si, senao ele fica de lado/de cabeca
+    # pra baixo quando a pagina tem /Rotate aplicado no visualizador.
+    area_texto_pagina = area_texto * pagina.derotation_matrix
+    rotacao_texto = pagina.rotation
 
-    # insert_textbox nao encolhe sozinho: se o texto nao couber (largura
-    # OU altura), ele nao desenha nada e devolve um numero negativo (o
-    # quanto faltou de espaco) - sem lançar erro. Em vez de estimar o
-    # tamanho certo por calculo (impreciso: fonte, "leading" entre linhas
-    # e a propria API do PyMuPDF entram na conta), tenta de verdade e
-    # reduz ate o proprio retorno confirmar que coube. Uma tentativa que
-    # falha nao desenha nada, entao repetir com fonte menor e seguro.
+    # insert_textbox alinha a esquerda e no topo por padrao - e o que
+    # queremos (referencia no canto superior esquerdo da celula, como
+    # paragrafo no Word). Nao encolhe sozinho: se o texto nao couber
+    # (largura OU altura), nao desenha nada e devolve um numero negativo
+    # (o quanto faltou de espaco) - sem lançar erro. O tamanho da fonte
+    # ja foi calculado pra caber (_organizar_em_colunas mede a largura
+    # real de cada campo antes de posiciona-lo), mas mantem esse ultimo
+    # fallback por seguranca (ex: acentuacao com metrica um pouco
+    # diferente do estimado).
     while tamanho_fonte > _TAMANHO_FONTE_MINIMO:
-        coube = pagina.insert_textbox(area_texto, texto, fontsize=tamanho_fonte, fontname="helv")
+        coube = pagina.insert_textbox(
+            area_texto_pagina, texto, fontsize=tamanho_fonte, fontname="helv", rotate=rotacao_texto
+        )
         if coube >= 0:
             return
         tamanho_fonte *= 0.85
 
-    pagina.insert_textbox(area_texto, texto, fontsize=_TAMANHO_FONTE_MINIMO, fontname="helv")
+    pagina.insert_textbox(
+        area_texto_pagina, texto, fontsize=_TAMANHO_FONTE_MINIMO, fontname="helv", rotate=rotacao_texto
+    )
+
+
+def _desenhar_rodape_data_gravacao(
+    pagina: "fitz.Page", caixa_x0: float, caixa_y0: float, caixa_largura: float, caixa_altura: float
+) -> None:
+    """Legenda minuscula logo abaixo da caixa (fora da borda tracejada)
+    com a data/hora em que o carimbo foi gravado - fica visivel na
+    impressao para auditoria de quando o desenho foi alterado pela
+    ultima vez, sem entrar na contagem de campos/layout do carimbo em
+    si (tamanho fixo, nao escala com a caixa).
+    """
+    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    texto = f"Impresso em {agora}"
+
+    rect_visual = fitz.Rect(
+        caixa_x0,
+        caixa_y0 + caixa_altura + _ESPACO_RODAPE_BORDA_PONTOS,
+        caixa_x0 + caixa_largura,
+        caixa_y0 + caixa_altura + _ESPACO_RODAPE_BORDA_PONTOS + _ALTURA_RODAPE_PONTOS,
+    )
+    rect_pagina = rect_visual * pagina.derotation_matrix
+
+    pagina.insert_textbox(
+        rect_pagina,
+        texto,
+        fontsize=_TAMANHO_FONTE_RODAPE,
+        fontname="helv",
+        color=(0.45, 0.45, 0.45),
+        rotate=pagina.rotation,
+    )

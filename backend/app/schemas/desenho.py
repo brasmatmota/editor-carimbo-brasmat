@@ -16,3 +16,4 @@ class DesenhoRead(BaseModel):
     nome_arquivo_pdf: str | None
     encontrado: bool
     carimbado: bool
+    cor_impressao: str | None = None

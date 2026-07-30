@@ -46,6 +46,7 @@ export interface Desenho {
   nome_arquivo_pdf: string | null;
   encontrado: boolean;
   carimbado: boolean;
+  cor_impressao: "AZUL" | "ROSA" | "VERDE" | "AMARELO" | null;
 }
 
 /** Espelha LayoutRead (backend/app/schemas/layout.py). */
