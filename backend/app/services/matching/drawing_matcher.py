@@ -2,19 +2,28 @@
 Associacao automatica entre linhas do Excel e arquivos PDF.
 
 Estrategia: casar `codigo_interno` do Excel com o nome do arquivo PDF,
-tolerando duas diferencas reais observadas no ERP:
+tolerando tres diferencas reais observadas no ERP e nos arquivos de
+diferentes clientes:
 
 - sufixo de revisao no codigo que nao aparece no arquivo
   (ex: "CF072545 V" -> arquivo "CF072545.pdf");
 - prefixo no codigo que o arquivo omite, usando so a parte final
-  (ex: "FE0G02010 V" -> arquivo "G02010.pdf").
+  (ex: "FE0G02010 V" -> arquivo "G02010.pdf");
+- texto extra no NOME DO ARQUIVO, depois do codigo (ex: "CF115983 V" ->
+  arquivo "CF115983 Ped.2609105.pdf"; ou clientes que anexam "TESTE",
+  "REV_01" etc ao nome). Limitacao conhecida: se houver mais de um
+  arquivo assim para o mesmo codigo, o sistema nao tem como saber qual
+  e o correto - escolhe o de texto extra mais curto (mais proximo do
+  codigo) e segue em frente. Resolver essa ambiguidade de verdade exige
+  um jeito de o usuario escolher manualmente, o que fica para uma
+  proxima etapa.
 
 Casos sem correspondencia devem ser reportados ao usuario, nunca falhar
 silenciosamente.
 """
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import PurePosixPath
 
 from app.services.excel.excel_reader import RegistroExcel
 
@@ -34,7 +43,7 @@ class ResultadoAssociacao:
     """Resultado da tentativa de associar um registro do Excel a um PDF."""
 
     registro: RegistroExcel
-    caminho_pdf: Path | None
+    nome_pdf: str | None
     encontrado: bool
 
 
@@ -43,35 +52,52 @@ def _normalizar(codigo: str) -> str:
     return _SUFIXO_REVISAO.sub("", codigo.strip()).upper()
 
 
-def associar(registros: list[RegistroExcel], pasta_pdfs: Path) -> list[ResultadoAssociacao]:
-    """Associa cada registro do Excel ao PDF correspondente na pasta.
+def _stem(nome_arquivo: str) -> str:
+    return PurePosixPath(nome_arquivo).stem
+
+
+def associar(registros: list[RegistroExcel], nomes_pdfs: list[str]) -> list[ResultadoAssociacao]:
+    """Associa cada registro do Excel ao PDF correspondente, dado os nomes
+    de arquivo disponiveis (do Supabase Storage - ver app/storage).
 
     Primeiro tenta casamento exato (apos normalizar). Se nao encontrar,
-    aceita o PDF cujo nome normalizado seja o final do codigo
-    normalizado - e, havendo mais de um candidato, escolhe sempre o
-    nome mais longo (mais especifico), para reduzir o risco de casar
-    com um trecho curto por coincidencia.
+    tenta duas tolerancias nesta ordem:
+
+    1. o nome do arquivo e o final do codigo (arquivo omite um prefixo)
+       - havendo mais de um candidato, escolhe o nome mais longo (mais
+         especifico), para reduzir o risco de casar com um trecho curto
+         por coincidencia;
+    2. o codigo e o inicio do nome do arquivo (arquivo tem texto extra
+       depois do codigo) - havendo mais de um candidato, escolhe o nome
+       mais curto (mais proximo do codigo, menos texto extra sobrando).
     """
-    pdfs = [arquivo for arquivo in pasta_pdfs.glob("*.pdf") if arquivo.is_file()]
-    pdfs_por_nome = {_normalizar(arquivo.stem): arquivo for arquivo in pdfs}
+    pdfs_por_nome = {_normalizar(_stem(nome)): nome for nome in nomes_pdfs}
 
     resultados: list[ResultadoAssociacao] = []
     for registro in registros:
         codigo_normalizado = _normalizar(registro.codigo_interno)
 
-        pdf = pdfs_por_nome.get(codigo_normalizado)
-        if pdf is None:
-            candidatos = [
-                arquivo
-                for nome, arquivo in pdfs_por_nome.items()
-                if len(nome) >= _TAMANHO_MINIMO_PARA_CASAMENTO_PARCIAL
-                and codigo_normalizado.endswith(nome)
+        nome_pdf = pdfs_por_nome.get(codigo_normalizado)
+
+        if nome_pdf is None:
+            candidatos_prefixo_omitido = [
+                nome
+                for chave, nome in pdfs_por_nome.items()
+                if len(chave) >= _TAMANHO_MINIMO_PARA_CASAMENTO_PARCIAL
+                and codigo_normalizado.endswith(chave)
             ]
-            if candidatos:
-                pdf = max(candidatos, key=lambda arquivo: len(arquivo.stem))
+            if candidatos_prefixo_omitido:
+                nome_pdf = max(candidatos_prefixo_omitido, key=lambda nome: len(_stem(nome)))
+
+        if nome_pdf is None and len(codigo_normalizado) >= _TAMANHO_MINIMO_PARA_CASAMENTO_PARCIAL:
+            candidatos_texto_extra = [
+                nome for chave, nome in pdfs_por_nome.items() if chave.startswith(codigo_normalizado)
+            ]
+            if candidatos_texto_extra:
+                nome_pdf = min(candidatos_texto_extra, key=lambda nome: len(_stem(nome)))
 
         resultados.append(
-            ResultadoAssociacao(registro=registro, caminho_pdf=pdf, encontrado=pdf is not None)
+            ResultadoAssociacao(registro=registro, nome_pdf=nome_pdf, encontrado=nome_pdf is not None)
         )
 
     return resultados

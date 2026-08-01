@@ -8,7 +8,7 @@ nada em banco (ver models/db) - apenas le e valida.
 """
 import re
 from datetime import date, datetime, time
-from pathlib import Path
+from io import BytesIO
 
 from openpyxl import load_workbook
 from pydantic import BaseModel
@@ -91,18 +91,17 @@ def _mapear_cabecalho(cabecalho: list[str]) -> dict[str, int]:
     return mapa
 
 
-def ler_planilha(caminho: Path) -> list[RegistroExcel]:
-    """Le o arquivo Excel e retorna os registros validados.
+def ler_planilha(conteudo: bytes) -> list[RegistroExcel]:
+    """Le os bytes do arquivo Excel e retorna os registros validados.
 
-    Mapeia colunas pelo nome do cabecalho (nao pela posicao), para tolerar
+    Recebe bytes (nao um caminho de disco) porque o arquivo vive no
+    Supabase Storage, nao em disco local (ver app/storage). Mapeia
+    colunas pelo nome do cabecalho (nao pela posicao), para tolerar
     pequenas variacoes de layout entre exportacoes do ERP. A unica coluna
     obrigatoria e "codigo_interno" - e ela que sera usada no matching com
     os PDFs (ver services/matching).
     """
-    # Workbook read_only mantem o arquivo .xlsx aberto internamente ate
-    # workbook.close() ser chamado - sem isso, o handle vaza e trava o
-    # arquivo (visivel no Windows: impossivel sobrescrever/apagar depois).
-    workbook = load_workbook(caminho, read_only=True, data_only=True)
+    workbook = load_workbook(BytesIO(conteudo), read_only=True, data_only=True)
     try:
         planilha = workbook.active
 

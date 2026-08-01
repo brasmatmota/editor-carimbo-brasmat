@@ -6,7 +6,6 @@ producao) devem ser lidas daqui, nunca hardcoded nos servicos. Isso mantem
 o codigo de negocio desacoplado de detalhes de infraestrutura.
 """
 from functools import lru_cache
-from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -19,15 +18,40 @@ class Settings(BaseSettings):
     app_name: str = "Editor Inteligente de Carimbos"
     api_v1_prefix: str = "/api/v1"
 
-    # Banco de dados. SQLite hoje, PostgreSQL no futuro apenas trocando a URL,
-    # pois toda a camada de acesso a dados usa SQLAlchemy (ver app/db).
-    database_url: str = "sqlite:///./editor_carimbo.db"
+    # Banco de dados (PostgreSQL/Supabase). Trocar de banco no futuro e so
+    # trocar a URL, pois toda a camada de acesso a dados usa SQLAlchemy
+    # (ver app/db) e o schema e gerenciado via Alembic (backend/alembic/).
+    database_url: str = ""
 
-    # Diretorios de armazenamento de arquivos.
-    uploads_dir: Path = Path("../uploads")
-    generated_dir: Path = Path("../generated")
+    # Armazenamento de arquivos (Supabase Storage) - Render (hospedagem
+    # planejada do backend) nao tem disco persistente no plano gratuito,
+    # entao uploads/gerados nao podem ficar em disco local.
+    supabase_url: str = ""
+    supabase_service_key: str = ""
+    supabase_storage_bucket: str = "editor-carimbo"
+    # Prefixos (como "pastas") dentro do bucket - mantidos como string,
+    # nao mais Path, ja que nao sao mais caminhos de disco local.
+    uploads_prefix_excel: str = "uploads/excel"
+    uploads_prefix_pdfs: str = "uploads/pdfs"
+    generated_prefix: str = "generated"
 
     cors_origins: list[str] = ["http://localhost:5173"]
+
+    # Login unico compartilhado (sem papeis/permissoes - "todo mundo ve
+    # tudo", decisao do Natan). Senha nunca em texto puro: gerar o hash
+    # com backend/scripts/gerar_hash_senha.py, rodado localmente (a senha
+    # em si nunca sai da maquina de quem gera).
+    auth_username: str = ""
+    auth_password_hash: str = ""
+    auth_jwt_secret: str = ""
+
+    # SMTP (hospedagem HostGator) para envio do lote carimbado por e-mail (Etapa 7).
+    smtp_host: str = ""
+    smtp_port: int = 465
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = ""
+    smtp_default_to: str = ""
 
 
 @lru_cache

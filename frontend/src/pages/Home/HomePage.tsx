@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
+import { HistoricoDesenhos } from "@/components/desenhos/HistoricoDesenhos";
 import { UploadCard } from "@/components/upload/UploadCard";
 import { apiGet, apiPost, apiUpload, ApiError } from "@/services/api/client";
 import type { Desenho, RegistroExcel } from "@/types";
@@ -27,6 +28,7 @@ export function HomePage() {
   const [processando, setProcessando] = useState(false);
   const [desenhos, setDesenhos] = useState<Desenho[] | null>(null);
   const [erroProcessamento, setErroProcessamento] = useState<string | null>(null);
+  const [aba, setAba] = useState<"pendentes" | "aguardando" | "impressos">("pendentes");
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
@@ -142,8 +144,53 @@ export function HomePage() {
         )}
         {desenhos && (
           <>
-            <h2 style={{ fontSize: 16, marginBottom: 8 }}>Desenhos encontrados</h2>
-            <DesenhosList desenhos={desenhos} />
+            <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+              <button
+                type="button"
+                onClick={() => setAba("pendentes")}
+                disabled={aba === "pendentes"}
+              >
+                Pendentes ({desenhos.filter((desenho) => !desenho.carimbado).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAba("aguardando")}
+                disabled={aba === "aguardando"}
+              >
+                Aguardando impressão (
+                {desenhos.filter((desenho) => desenho.carimbado && !desenho.impresso).length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setAba("impressos")}
+                disabled={aba === "impressos"}
+              >
+                Impressos
+              </button>
+            </div>
+
+            {aba === "pendentes" && (
+              <DesenhosList desenhos={desenhos.filter((desenho) => !desenho.carimbado)} />
+            )}
+            {aba === "aguardando" && (
+              <HistoricoDesenhos
+                desenhos={desenhos}
+                dataEm={(desenho) => (desenho.carimbado && !desenho.impresso ? desenho.carimbado_em : null)}
+                colunaData="Carimbado em"
+                textoVazio="Nenhum desenho aguardando impressão."
+                textoVazioRecentes="Nenhum desenho carimbado nos últimos 7 dias."
+              />
+            )}
+            {aba === "impressos" && (
+              <HistoricoDesenhos
+                desenhos={desenhos}
+                dataEm={(desenho) => (desenho.impresso ? desenho.impresso_em : null)}
+                colunaData="Impresso em"
+                textoVazio="Nenhum desenho impresso ainda."
+                textoVazioRecentes="Nenhum desenho impresso nos últimos 7 dias."
+              />
+            )}
+
             <AgruparImpressao desenhos={desenhos} />
           </>
         )}

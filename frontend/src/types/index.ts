@@ -46,6 +46,9 @@ export interface Desenho {
   nome_arquivo_pdf: string | null;
   encontrado: boolean;
   carimbado: boolean;
+  carimbado_em: string | null;
+  impresso: boolean;
+  impresso_em: string | null;
   cor_impressao: "AZUL" | "ROSA" | "VERDE" | "AMARELO" | null;
 }
 

@@ -1,4 +1,6 @@
 """Contratos de API para o recurso Desenho (espelha app/models/desenho.py)."""
+from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict
 
 
@@ -16,4 +18,7 @@ class DesenhoRead(BaseModel):
     nome_arquivo_pdf: str | None
     encontrado: bool
     carimbado: bool
+    carimbado_em: datetime | None
+    impresso: bool
+    impresso_em: datetime | None
     cor_impressao: str | None = None

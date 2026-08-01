@@ -1,17 +1,28 @@
-import { Route, Routes } from "react-router-dom";
+import type { ReactNode } from "react";
+import { Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { HomePage } from "@/pages/Home/HomePage";
 import { ImprimirPage } from "@/pages/Imprimir/ImprimirPage";
+import { LoginPage } from "@/pages/Login/LoginPage";
 import { ViewerPage } from "@/pages/Viewer/ViewerPage";
+import { obterToken } from "@/services/auth/token";
+
+/** Sem token, manda pro login em vez de renderizar a rota pedida -
+ * unico portao de autenticacao do app (ver services/auth/token.ts). */
+function RotaProtegida({ children }: { children: ReactNode }) {
+  if (!obterToken()) {
+    return <Navigate to="/login" replace />;
+  }
+  return <AppLayout>{children}</AppLayout>;
+}
 
 export function App() {
   return (
-    <AppLayout>
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/desenhos/:id" element={<ViewerPage />} />
-        <Route path="/imprimir/:cor" element={<ImprimirPage />} />
-      </Routes>
-    </AppLayout>
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/" element={<RotaProtegida><HomePage /></RotaProtegida>} />
+      <Route path="/desenhos/:id" element={<RotaProtegida><ViewerPage /></RotaProtegida>} />
+      <Route path="/imprimir/:cor" element={<RotaProtegida><ImprimirPage /></RotaProtegida>} />
+    </Routes>
   );
 }

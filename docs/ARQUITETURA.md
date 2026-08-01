@@ -23,12 +23,13 @@ editor-carimbo/
 | `core/config.py` | Única fonte de configuração (env vars). |
 | `api/v1/` | Rotas HTTP, versionadas. Cada recurso = um router próprio. |
 | `db/` | Engine e sessão SQLAlchemy. Único ponto de contato com o banco. |
+| `storage/` | Cliente Supabase Storage. Único ponto de contato com armazenamento de arquivos. |
 | `models/` | Entidades persistidas (SQLAlchemy). |
 | `schemas/` | Contratos de entrada/saída da API (Pydantic). |
 | `stamp/` | **Domínio do carimbo**: estrutura de campos, template, escalonamento. |
-| `services/excel/` | Leitura e validação da planilha Excel. |
-| `services/matching/` | Associação automática Excel ↔ PDF. |
-| `services/pdf/` | Leitura (preview) e escrita (gravação do carimbo) em PDFs. |
+| `services/excel/` | Leitura e validação da planilha Excel (recebe/retorna bytes). |
+| `services/matching/` | Associação automática Excel ↔ PDF (por nome de arquivo, não path). |
+| `services/pdf/` | Leitura (preview) e escrita (gravação do carimbo) em PDFs (bytes in/out). |
 | `services/vision/` | Sugestão de posição via OpenCV — nunca escreve no PDF. |
 
 **Por que essa separação:** cada camada tem um único motivo para mudar.
@@ -48,8 +49,16 @@ na prática, não só em teoria.
 
 ## Decisões técnicas chave
 
-1. **SQLite → PostgreSQL sem reescrita**: toda a persistência passa por
-   SQLAlchemy (`db/session.py`). Migrar é trocar `DATABASE_URL`.
+1. **PostgreSQL (Supabase) via SQLAlchemy** (migrado de SQLite em
+   2026-08-01): toda a persistência passa por `db/session.py`, então
+   trocar de banco no futuro exige so trocar `DATABASE_URL`. Schema
+   gerenciado por **Alembic** (`backend/alembic/`) - nunca criado/alterado
+   pela aplicacao em runtime. Apos qualquer mudanca nos models, rode:
+   ```bash
+   cd backend
+   alembic revision --autogenerate -m "descricao da mudanca"
+   alembic upgrade head
+   ```
 2. **IA não escreve no PDF**: `services/vision` retorna apenas uma
    `RegiaoSugerida` (coordenadas). Quem grava é sempre `services/pdf`,
    após validação do usuário. Isso é um requisito de produto, refletido
@@ -59,6 +68,14 @@ na prática, não só em teoria.
    quando o usuário redimensiona a caixa na interface.
 4. **API versionada desde o início** (`/api/v1`): evita quebra de
    contrato quando novas features forem adicionadas.
+5. **Arquivos no Supabase Storage, não em disco local** (migrado em
+   2026-08-01): a hospedagem planejada do backend (Render, plano
+   gratuito) não tem disco persistente - qualquer arquivo em disco seria
+   perdido a cada reinicio/deploy. `services/excel`, `services/matching`,
+   `services/pdf` e `services/producao/agrupamento` por isso trabalham
+   com bytes (nunca `Path`/disco) - só `app/storage/supabase_storage.py`
+   sabe onde os arquivos realmente moram. Trocar de provedor de storage
+   no futuro exige mudar so esse arquivo.
 
 ## Como rodar localmente
 
@@ -66,6 +83,9 @@ na prática, não só em teoria.
 # Backend
 cd backend
 pip install -e . --break-system-packages   # ou: pip install -e .
+# DATABASE_URL (Postgres/Supabase) e as demais variaveis ficam em .env,
+# nunca commitado - ver .env.example.
+alembic upgrade head   # so na primeira vez, ou apos schema novo
 uvicorn app.main:app --reload
 
 # Frontend (em outro terminal)

@@ -6,9 +6,12 @@ preenchido com valores e uma posicao/tamanho confirmados pelo usuario,
 desenhar o carimbo (linhas, textos, bordas) diretamente no PDF via
 PyMuPDF. Este modulo NUNCA decide a posicao - apenas recebe a posicao
 ja validada pelo usuario e desenha.
+
+Trabalha com bytes (nao caminhos de disco): o PDF de origem vem do
+Supabase Storage e o resultado tambem e salvo la (ver app/storage) -
+este modulo nao sabe nada sobre onde os arquivos moram.
 """
 from datetime import datetime
-from pathlib import Path
 
 import fitz
 
@@ -32,13 +35,12 @@ _MAX_TENTATIVAS_ENCAIXE = 60
 
 
 def gravar_carimbo(
-    caminho_pdf_entrada: Path,
-    caminho_pdf_saida: Path,
+    conteudo_pdf_entrada: bytes,
     template: TemplateCarimbo,
     valores: dict[str, str],
     posicao: dict[str, float],
-) -> None:
-    """Desenha o carimbo preenchido no PDF e salva o resultado.
+) -> bytes:
+    """Desenha o carimbo preenchido no PDF e retorna os bytes do resultado.
 
     `posicao` traz "pagina" (1-indexado) e x/y/largura/altura relativos
     (0.0-1.0) a pagina - a mesma convencao usada pela caixa editavel no
@@ -46,7 +48,7 @@ def gravar_carimbo(
     da caixa do carimbo (nao da pagina) conforme o formato dela, o que
     garante escala proporcional ao tamanho escolhido pelo usuario.
     """
-    documento = fitz.open(caminho_pdf_entrada)
+    documento = fitz.open(stream=conteudo_pdf_entrada, filetype="pdf")
     try:
         pagina = documento[int(posicao["pagina"]) - 1]
         largura_pagina, altura_pagina = pagina.rect.width, pagina.rect.height
@@ -83,8 +85,7 @@ def gravar_carimbo(
 
         _desenhar_rodape_data_gravacao(pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura)
 
-        caminho_pdf_saida.parent.mkdir(parents=True, exist_ok=True)
-        documento.save(caminho_pdf_saida)
+        return documento.tobytes()
     finally:
         documento.close()
 

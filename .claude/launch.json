@@ -3,11 +3,7 @@
   "configurations": [
     {
       "name": "frontend",
-      "runtimeExecutable": "cmd.exe",
-      "runtimeArgs": ["/c", "set PATH=C:\\Program Files\\nodejs;%PATH%&& npm run dev"],
-      "cwd": "frontend",
-      "port": 5173,
-      "autoPort": false
+      "url": "http://localhost:5173"
     }
   ]
 }

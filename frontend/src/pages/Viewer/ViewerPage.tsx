@@ -4,7 +4,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
-import { apiGet, apiPost, apiPut, ApiError } from "@/services/api/client";
+import { apiGet, apiGetBlob, apiPost, apiPut, ApiError } from "@/services/api/client";
 import type { Desenho, Layout } from "@/types";
 
 // Precisa apontar para o worker explicitamente - sem isso, o pdf.js
@@ -44,7 +44,17 @@ export function ViewerPage() {
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
-      .then((lista) => setDesenho(lista.find((item) => String(item.id) === id) ?? null))
+      .then((lista) => {
+        const encontrado = lista.find((item) => String(item.id) === id) ?? null;
+        setDesenho(encontrado);
+        // Se ja foi carimbado, mostra direto o resultado gravado - assim
+        // o usuario ve de cara "ja foi feito, foi aqui" em vez de cair na
+        // pagina original com a caixa, arriscando gravar de novo em
+        // outro lugar por engano.
+        if (encontrado?.carimbado) {
+          setVerGerado(true);
+        }
+      })
       .catch(() => {
         // Nao critico: o cabecalho so perde codigo/cliente, o PDF carrega
         // independentemente disso.
@@ -68,9 +78,13 @@ export function ViewerPage() {
     setNumPaginas(0);
 
     const caminho = verGerado ? "pdf-gerado" : "pdf";
-    pdfjsLib
-      .getDocument({ url: `/api/v1/desenhos/${id}/${caminho}` })
-      .promise.then((documento) => {
+    // Busca via apiGetBlob (nao pdfjsLib.getDocument({url})) porque essa
+    // rota exige o header Authorization - um fetch feito internamente
+    // pelo pdfjs, fora do nosso client.ts, nao levaria o token.
+    apiGetBlob(`/desenhos/${id}/${caminho}`)
+      .then((blob) => blob.arrayBuffer())
+      .then((buffer) => pdfjsLib.getDocument({ data: buffer }).promise)
+      .then((documento) => {
         if (cancelado) return;
         documentoRef.current = documento;
         setNumPaginas(documento.numPages);
@@ -132,6 +146,18 @@ export function ViewerPage() {
   function cancelarEdicao() {
     setCaixa(layoutSalvo ? { ...layoutSalvo } : CAIXA_PADRAO);
     setMensagemSalvar(null);
+  }
+
+  async function baixarPdfGerado() {
+    // Blob + link temporario (nao <a href> direto) porque a rota exige
+    // o header Authorization - ver comentario no useEffect de carregar o PDF.
+    const blob = await apiGetBlob(`/desenhos/${id}/pdf-gerado`);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = desenho?.nome_arquivo_pdf ?? "desenho.pdf";
+    link.click();
+    URL.revokeObjectURL(url);
   }
 
   async function gravarCarimbo() {
@@ -236,18 +262,16 @@ export function ViewerPage() {
             </button>
           )}
           {desenho?.carimbado && (
-            // download (em vez de target="_blank") evita que o navegador
-            // tente renderizar o PDF no visualizador nativo dele - isso ja
-            // causou tela preta com PyMuPDF em producao (ver 8fad30f).
-            // Forcando o download, o usuario abre com o app de PDF padrao
-            // do sistema, que imprime o arquivo de verdade.
-            <a
-              href={`/api/v1/desenhos/${id}/pdf-gerado`}
-              download={desenho.nome_arquivo_pdf ?? undefined}
-              style={{ fontSize: 13 }}
-            >
+            // Baixa via blob (nao <a href> direto) porque a rota exige o
+            // header Authorization. O download em si (nao target="_blank")
+            // continua evitando que o navegador tente renderizar o PDF no
+            // visualizador nativo dele - isso ja causou tela preta com
+            // PyMuPDF em producao (ver 8fad30f). Forcando o download, o
+            // usuario abre com o app de PDF padrao do sistema, que
+            // imprime o arquivo de verdade.
+            <button type="button" onClick={() => void baixarPdfGerado()} style={{ fontSize: 13 }}>
               Baixar PDF (para imprimir)
-            </a>
+            </button>
           )}
         </div>
       )}

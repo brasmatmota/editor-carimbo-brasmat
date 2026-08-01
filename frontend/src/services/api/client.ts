@@ -3,8 +3,9 @@
  *
  * Toda chamada ao backend deve passar por aqui - nenhum componente
  * deve usar fetch() diretamente. Isso centraliza tratamento de erro,
- * base URL e (futuramente) autenticacao em um unico lugar.
+ * base URL e autenticacao em um unico lugar.
  */
+import { limparToken, obterToken } from "@/services/auth/token";
 
 const API_BASE_URL = "/api/v1";
 
@@ -15,12 +16,50 @@ export class ApiError extends Error {
   }
 }
 
+function _headersAutenticados(extras?: Record<string, string>): Record<string, string> {
+  const token = obterToken();
+  return {
+    ...extras,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
+/** Se o token expirou/e invalido, o backend responde 401 - desloga e
+ * manda pra tela de login (fora do React Router, por isso window.location:
+ * este cliente nao tem acesso ao contexto de navegacao do React).
+ *
+ * So faz isso quando HAVIA um token sendo enviado: a propria chamada de
+ * login tambem responde 401 quando o usuario/senha estao errados, e
+ * nesse caso nao ha token nenhum ainda - deixar o ApiError seguir normal
+ * pra tela de login mostrar "usuario ou senha invalidos" em vez de
+ * recarregar a pagina e apagar a mensagem antes dela aparecer.
+ */
+function _tratarNaoAutenticado(response: Response): void {
+  if (response.status === 401 && obterToken()) {
+    limparToken();
+    window.location.href = "/login";
+  }
+}
+
 export async function apiGet<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`);
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers: _headersAutenticados() });
   if (!response.ok) {
+    _tratarNaoAutenticado(response);
     throw new ApiError(response.status, `Falha ao buscar ${path}`);
   }
   return response.json() as Promise<T>;
+}
+
+/** Baixa o corpo da resposta como Blob (PDFs/ZIPs) - usado quando o
+ * arquivo precisa do header de autenticacao, o que um <a href> ou o
+ * fetch interno do pdfjs (via `url`) nao conseguem enviar sozinhos. */
+export async function apiGetBlob(path: string): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers: _headersAutenticados() });
+  if (!response.ok) {
+    _tratarNaoAutenticado(response);
+    throw new ApiError(response.status, `Falha ao buscar ${path}`);
+  }
+  return response.blob();
 }
 
 /**
@@ -31,9 +70,11 @@ export async function apiGet<T>(path: string): Promise<T> {
 export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "POST",
+    headers: _headersAutenticados(),
     body: formData,
   });
   if (!response.ok) {
+    _tratarNaoAutenticado(response);
     const corpo = await response.json().catch(() => null);
     throw new ApiError(response.status, corpo?.detail ?? `Falha ao enviar para ${path}`);
   }
@@ -42,10 +83,29 @@ export async function apiUpload<T>(path: string, formData: FormData): Promise<T>
 
 /** POST sem corpo (ex: disparar um processamento no backend). */
 export async function apiPost<T>(path: string): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, { method: "POST" });
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: _headersAutenticados(),
+  });
   if (!response.ok) {
+    _tratarNaoAutenticado(response);
     const corpo = await response.json().catch(() => null);
     throw new ApiError(response.status, corpo?.detail ?? `Falha ao processar ${path}`);
+  }
+  return response.json() as Promise<T>;
+}
+
+/** POST com corpo JSON (ex: disparar uma acao que precisa de parametros, como o envio por e-mail). */
+export async function apiPostJson<T>(path: string, corpo: unknown): Promise<T> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: _headersAutenticados({ "Content-Type": "application/json" }),
+    body: JSON.stringify(corpo),
+  });
+  if (!response.ok) {
+    _tratarNaoAutenticado(response);
+    const erro = await response.json().catch(() => null);
+    throw new ApiError(response.status, erro?.detail ?? `Falha ao processar ${path}`);
   }
   return response.json() as Promise<T>;
 }
@@ -54,10 +114,11 @@ export async function apiPost<T>(path: string): Promise<T> {
 export async function apiPut<T>(path: string, corpo: unknown): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: _headersAutenticados({ "Content-Type": "application/json" }),
     body: JSON.stringify(corpo),
   });
   if (!response.ok) {
+    _tratarNaoAutenticado(response);
     const erro = await response.json().catch(() => null);
     throw new ApiError(response.status, erro?.detail ?? `Falha ao salvar ${path}`);
   }
