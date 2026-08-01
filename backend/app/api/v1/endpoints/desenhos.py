@@ -264,6 +264,44 @@ def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
     }
 
 
+@router.post(
+    "/{desenho_id}/preview",
+    summary="Gera uma previa do carimbo na posicao informada - nunca grava/persiste nada",
+)
+def previsualizar_carimbo(
+    desenho_id: int, entrada: LayoutEntrada, db: Session = Depends(get_db)
+) -> Response:
+    """Mesmo caminho de codigo do 'gravar' de verdade (mesmo
+    `gravar_carimbo`, mesmo template, mesmos valores) - a previa fica
+    fiel ao resultado final porque e literalmente o mesmo resultado,
+    so que nunca salvo em storage/banco. Existe pra o usuario poder
+    ajustar a caixa e ver como o carimbo fica antes de se comprometer
+    com "Gravar carimbo".
+    """
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None or desenho.nome_arquivo_pdf is None:
+        raise HTTPException(404, "Desenho nao encontrado ou sem PDF associado.")
+
+    try:
+        conteudo_entrada = storage.ler(
+            f"{get_settings().uploads_prefix_pdfs}/{desenho.nome_arquivo_pdf}"
+        )
+    except StorageApiError as erro:
+        raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
+
+    posicao = {
+        "pagina": entrada.pagina,
+        "x": entrada.x,
+        "y": entrada.y,
+        "largura": entrada.largura,
+        "altura": entrada.altura,
+    }
+    conteudo_previa = gravar_carimbo(
+        conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
+    )
+    return Response(content=conteudo_previa, media_type="application/pdf")
+
+
 @router.post("/{desenho_id}/gravar", summary="Grava o carimbo no PDF e salva em generated/")
 def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRead:
     desenho = db.get(Desenho, desenho_id)

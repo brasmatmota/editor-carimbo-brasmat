@@ -1,10 +1,10 @@
 import * as pdfjsLib from "pdfjs-dist";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
-import { apiGet, apiGetBlob, apiPost, apiPut, ApiError } from "@/services/api/client";
+import { apiGet, apiGetBlob, apiPost, apiPostJsonBlob, apiPut, ApiError } from "@/services/api/client";
 import type { Desenho, Layout } from "@/types";
 
 // Precisa apontar para o worker explicitamente - sem isso, o pdf.js
@@ -27,6 +27,12 @@ export function ViewerPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const documentoRef = useRef<PDFDocumentProxy | null>(null);
+  const previaCanvasRef = useRef<HTMLCanvasElement>(null);
+  // pdf.js so aceita um render() por vez por pagina - sem cancelar o
+  // anterior explicitamente antes de iniciar outro, os dois travam para
+  // sempre (nunca resolvem nem rejeitam). Guarda a task em andamento
+  // para poder cancelar quando um novo ciclo de previa comeca.
+  const previaRenderTaskRef = useRef<RenderTask | null>(null);
 
   const [desenho, setDesenho] = useState<Desenho | null>(null);
   const [numPaginas, setNumPaginas] = useState(0);
@@ -41,6 +47,9 @@ export function ViewerPage() {
   const [gravando, setGravando] = useState(false);
   const [mensagemGravar, setMensagemGravar] = useState<string | null>(null);
   const [verGerado, setVerGerado] = useState(false);
+
+  const [gerandoPrevia, setGerandoPrevia] = useState(false);
+  const [erroPrevia, setErroPrevia] = useState<string | null>(null);
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
@@ -125,6 +134,60 @@ export function ViewerPage() {
 
   const paginaDoCarimbo = layoutSalvo?.pagina ?? paginaAtual;
   const mostrarCaixa = !verGerado && numPaginas > 0 && paginaAtual === paginaDoCarimbo;
+
+  // Previa ao vivo: gera o carimbo de verdade (mesmo services/pdf do
+  // backend) na posicao atual da caixa, sem gravar nada - so pra o
+  // usuario ver como vai ficar antes de se comprometer com "Gravar
+  // carimbo". Com debounce (600ms) porque cada chamada refaz o PDF de
+  // verdade no backend - nao da pra rodar a cada pixel arrastado.
+  useEffect(() => {
+    if (!mostrarCaixa) {
+      return;
+    }
+
+    let cancelado = false;
+    setGerandoPrevia(true);
+    setErroPrevia(null);
+
+    const temporizador = setTimeout(() => {
+      apiPostJsonBlob(`/desenhos/${id}/preview`, { pagina: paginaAtual, ...caixa })
+        .then((blob) => blob.arrayBuffer())
+        .then((buffer) => pdfjsLib.getDocument({ data: buffer }).promise)
+        .then((documento) => documento.getPage(paginaAtual))
+        .then((pagina) => {
+          if (cancelado) return;
+          const canvas = previaCanvasRef.current;
+          const contexto = canvas?.getContext("2d");
+          if (!canvas || !contexto) return;
+
+          // Cancela a renderizacao anterior (se ainda estiver rolando)
+          // antes de iniciar outra - o pdf.js nao aceita dois render()
+          // simultaneos na mesma pagina.
+          previaRenderTaskRef.current?.cancel();
+
+          const viewport = pagina.getViewport({ scale: 1.2 });
+          canvas.width = viewport.width;
+          canvas.height = viewport.height;
+          const task = pagina.render({ canvasContext: contexto, viewport, canvas });
+          previaRenderTaskRef.current = task;
+          return task.promise;
+        })
+        .catch((erro) => {
+          // RenderingCancelledException e esperado quando cancelamos de
+          // proposito acima - nao e uma falha real, ignora silenciosamente.
+          if (cancelado || erro?.name === "RenderingCancelledException") return;
+          setErroPrevia("Não foi possível gerar a prévia.");
+        })
+        .finally(() => {
+          if (!cancelado) setGerandoPrevia(false);
+        });
+    }, 600);
+
+    return () => {
+      cancelado = true;
+      clearTimeout(temporizador);
+    };
+  }, [id, caixa, paginaAtual, mostrarCaixa]);
 
   async function salvarPosicao() {
     setSalvando(true);
@@ -227,14 +290,36 @@ export function ViewerPage() {
         </div>
       )}
 
-      <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
-        <canvas ref={canvasRef} style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
+      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
+          <canvas ref={canvasRef} style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
+          {mostrarCaixa && (
+            <EditableBox
+              value={caixa}
+              onChange={setCaixa}
+              containerRef={containerRef}
+            />
+          )}
+        </div>
+
         {mostrarCaixa && (
-          <EditableBox
-            value={caixa}
-            onChange={setCaixa}
-            containerRef={containerRef}
-          />
+          <div style={{ minWidth: 200 }}>
+            <p style={{ fontSize: 13, color: "#6b7280", marginBottom: 8 }}>
+              Prévia do carimbo {gerandoPrevia && "(atualizando…)"}
+            </p>
+            {erroPrevia ? (
+              <p style={{ fontSize: 13, color: "#b91c1c" }}>{erroPrevia}</p>
+            ) : (
+              <canvas
+                ref={previaCanvasRef}
+                style={{
+                  border: "1px solid #e2e4e8",
+                  maxWidth: "100%",
+                  opacity: gerandoPrevia ? 0.5 : 1,
+                }}
+              />
+            )}
+          </div>
         )}
       </div>
 

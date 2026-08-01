@@ -62,6 +62,20 @@ export async function apiGetBlob(path: string): Promise<Blob> {
   return response.blob();
 }
 
+/** POST com corpo JSON, retornando um Blob (ex: PDF de previa, gerado sob demanda). */
+export async function apiPostJsonBlob(path: string, corpo: unknown): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "POST",
+    headers: _headersAutenticados({ "Content-Type": "application/json" }),
+    body: JSON.stringify(corpo),
+  });
+  if (!response.ok) {
+    _tratarNaoAutenticado(response);
+    throw new ApiError(response.status, `Falha ao gerar previa de ${path}`);
+  }
+  return response.blob();
+}
+
 /**
  * Envia um FormData (upload de arquivo) via POST.
  * Centralizado aqui para tratar erro de forma consistente com apiGet -
