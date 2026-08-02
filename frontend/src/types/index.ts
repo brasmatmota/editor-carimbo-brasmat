@@ -61,4 +61,6 @@ export interface Layout {
   y: number;
   largura: number;
   altura: number;
+  /** Graus, sentido horario, em torno do centro da caixa. */
+  rotacao: number;
 }

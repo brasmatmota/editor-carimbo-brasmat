@@ -24,6 +24,11 @@ class Layout(Base):
     y: Mapped[float]
     largura: Mapped[float]
     altura: Mapped[float]
+    # Graus, sentido horario (convencao do usuario, igual Excel/
+    # PowerPoint), em torno do centro da caixa (0 = sem rotacao).
+    # Independente de x/y/largura/altura, que continuam descrevendo a
+    # caixa "antes" de girar.
+    rotacao: Mapped[float] = mapped_column(default=0.0)
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),

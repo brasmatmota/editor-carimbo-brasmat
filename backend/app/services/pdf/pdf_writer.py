@@ -65,13 +65,28 @@ def gravar_carimbo(
         # no sistema de coordenadas CRU da pagina (pre-rotacao) - sem
         # aplicar derotation_matrix, o carimbo era inserido fora da area
         # visivel e nunca aparecia. Ver tambem _desenhar_campo.
-        pagina.draw_rect(
-            fitz.Rect(caixa_x0, caixa_y0, caixa_x0 + caixa_largura, caixa_y0 + caixa_altura)
-            * pagina.derotation_matrix,
-            color=(0, 0, 0),
-            width=1,
-            dashes=_BORDA_TRACEJADA,
+        #
+        # A rotacao livre da caixa (0-360, escolhida pelo usuario) e uma
+        # transformacao adicional em cima dessa - desenhamos tudo com o
+        # Shape (que permite lote de operacoes + `morph`) girando em
+        # torno do centro da caixa, em vez de calcular manualmente a
+        # posicao de cada canto rotacionado.
+        shape = pagina.new_shape()
+        angulo_usuario = posicao.get("rotacao", 0.0) or 0.0
+        centro_visual = fitz.Point(
+            caixa_x0 + caixa_largura / 2, caixa_y0 + caixa_altura / 2
         )
+        pivo = centro_visual * pagina.derotation_matrix
+        # `posicao["rotacao"]` e graus em sentido horario (convencao do
+        # usuario, igual Excel/PowerPoint) - fitz.Matrix(angulo) gira em
+        # sentido anti-horario, por isso o sinal invertido aqui.
+        morph = (pivo, fitz.Matrix(-angulo_usuario)) if angulo_usuario else None
+
+        shape.draw_rect(
+            fitz.Rect(caixa_x0, caixa_y0, caixa_x0 + caixa_largura, caixa_y0 + caixa_altura)
+            * pagina.derotation_matrix
+        )
+        shape.finish(color=(0, 0, 0), width=1, dashes=_BORDA_TRACEJADA, morph=morph)
 
         textos = [_texto_do_campo(campo, valores) for campo in template.campos]
         fracao_fonte = min(
@@ -81,10 +96,11 @@ def gravar_carimbo(
 
         for texto, retangulo_local in zip(textos, retangulos_locais):
             campo_rect = retangulo_local + (caixa_x0, caixa_y0, caixa_x0, caixa_y0)
-            _desenhar_campo(pagina, texto, campo_rect, tamanho_fonte)
+            _desenhar_campo(shape, pagina, texto, campo_rect, tamanho_fonte, morph)
 
-        _desenhar_rodape_data_gravacao(pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura)
+        _desenhar_rodape_data_gravacao(shape, pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura, morph)
 
+        shape.commit()
         return documento.tobytes()
     finally:
         documento.close()
@@ -163,7 +179,14 @@ def _organizar_em_colunas(
     return tamanho_fonte, retangulos
 
 
-def _desenhar_campo(pagina: "fitz.Page", texto: str, campo_rect: "fitz.Rect", tamanho_fonte: float) -> None:
+def _desenhar_campo(
+    shape: "fitz.Shape",
+    pagina: "fitz.Page",
+    texto: str,
+    campo_rect: "fitz.Rect",
+    tamanho_fonte: float,
+    morph: "tuple[fitz.Point, fitz.Matrix] | None",
+) -> None:
     # Margem so na horizontal (separa campos vizinhos e afasta da borda
     # da caixa). Na vertical a altura da linha ja e calculada exatamente
     # pro tamanho da fonte (_ESPACAMENTO_ENTRE_LINHAS) - tirar margem
@@ -193,43 +216,62 @@ def _desenhar_campo(pagina: "fitz.Page", texto: str, campo_rect: "fitz.Rect", ta
     # fallback por seguranca (ex: acentuacao com metrica um pouco
     # diferente do estimado).
     while tamanho_fonte > _TAMANHO_FONTE_MINIMO:
-        coube = pagina.insert_textbox(
-            area_texto_pagina, texto, fontsize=tamanho_fonte, fontname="helv", rotate=rotacao_texto
+        coube = shape.insert_textbox(
+            area_texto_pagina,
+            texto,
+            fontsize=tamanho_fonte,
+            fontname="helv",
+            rotate=rotacao_texto,
+            morph=morph,
         )
         if coube >= 0:
             return
         tamanho_fonte *= 0.85
 
-    pagina.insert_textbox(
-        area_texto_pagina, texto, fontsize=_TAMANHO_FONTE_MINIMO, fontname="helv", rotate=rotacao_texto
+    shape.insert_textbox(
+        area_texto_pagina,
+        texto,
+        fontsize=_TAMANHO_FONTE_MINIMO,
+        fontname="helv",
+        rotate=rotacao_texto,
+        morph=morph,
     )
 
 
 def _desenhar_rodape_data_gravacao(
-    pagina: "fitz.Page", caixa_x0: float, caixa_y0: float, caixa_largura: float, caixa_altura: float
+    shape: "fitz.Shape",
+    pagina: "fitz.Page",
+    caixa_x0: float,
+    caixa_y0: float,
+    caixa_largura: float,
+    caixa_altura: float,
+    morph: "tuple[fitz.Point, fitz.Matrix] | None",
 ) -> None:
-    """Legenda minuscula logo abaixo da caixa (fora da borda tracejada)
-    com a data/hora em que o carimbo foi gravado - fica visivel na
-    impressao para auditoria de quando o desenho foi alterado pela
-    ultima vez, sem entrar na contagem de campos/layout do carimbo em
-    si (tamanho fixo, nao escala com a caixa).
+    """Legenda minuscula na parede direita da caixa (fora da borda
+    tracejada), texto vertical de baixo para cima (equivalente ao
+    "Girar Texto para Cima" do Excel), com a data/hora em que o
+    carimbo foi gravado - fica visivel na impressao para auditoria de
+    quando o desenho foi alterado pela ultima vez, sem entrar na
+    contagem de campos/layout do carimbo em si (tamanho fixo, nao
+    escala com a caixa).
     """
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
     texto = f"Impresso em {agora}"
 
     rect_visual = fitz.Rect(
-        caixa_x0,
-        caixa_y0 + caixa_altura + _ESPACO_RODAPE_BORDA_PONTOS,
-        caixa_x0 + caixa_largura,
-        caixa_y0 + caixa_altura + _ESPACO_RODAPE_BORDA_PONTOS + _ALTURA_RODAPE_PONTOS,
+        caixa_x0 + caixa_largura + _ESPACO_RODAPE_BORDA_PONTOS,
+        caixa_y0,
+        caixa_x0 + caixa_largura + _ESPACO_RODAPE_BORDA_PONTOS + _ALTURA_RODAPE_PONTOS,
+        caixa_y0 + caixa_altura,
     )
     rect_pagina = rect_visual * pagina.derotation_matrix
 
-    pagina.insert_textbox(
+    shape.insert_textbox(
         rect_pagina,
         texto,
         fontsize=_TAMANHO_FONTE_RODAPE,
         fontname="helv",
-        color=(0.45, 0.45, 0.45),
-        rotate=pagina.rotation,
+        color=(0, 0, 0),
+        rotate=(90 + pagina.rotation) % 360,
+        morph=morph,
     )

@@ -5,12 +5,15 @@ export interface CaixaRelativa {
   y: number;
   largura: number;
   altura: number;
+  /** Graus, sentido horario (igual Excel/PowerPoint), em torno do
+   * centro da caixa. 0 = sem rotacao. */
+  rotacao: number;
 }
 
 interface EditableBoxProps {
   value: CaixaRelativa;
   onChange: (valor: CaixaRelativa) => void;
-  /** Chamado quando o usuario solta o mouse apos mover/redimensionar. */
+  /** Chamado quando o usuario solta o mouse apos mover/redimensionar/girar. */
   onCommit?: () => void;
   containerRef: React.RefObject<HTMLElement>;
 }
@@ -23,7 +26,8 @@ type Arraste =
       clienteXInicial: number;
       clienteYInicial: number;
       valorInicial: CaixaRelativa;
-    };
+    }
+  | { tipo: "girar"; clienteXInicial: number; clienteYInicial: number; valorInicial: CaixaRelativa };
 
 const TAMANHO_MINIMO = 0.03;
 
@@ -33,9 +37,14 @@ function limitar(valor: number, minimo: number, maximo: number): number {
   return Math.min(Math.max(valor, minimo), Math.max(minimo, maximo));
 }
 
+function normalizarAngulo(graus: number): number {
+  const resultado = graus % 360;
+  return resultado < 0 ? resultado + 360 : resultado;
+}
+
 /**
- * Caixa arrastavel e redimensionavel (estilo PowerPoint/Canva), com
- * posicao/tamanho em fracoes (0.0-1.0) do container - nao em pixels.
+ * Caixa arrastavel, redimensionavel e giravel (estilo PowerPoint/Canva),
+ * com posicao/tamanho em fracoes (0.0-1.0) do container - nao em pixels.
  * Isso deixa o componente agnostico do zoom/tamanho do PDF renderizado:
  * quem usa (ViewerPage) so precisa passar um container do tamanho certo.
  *
@@ -52,19 +61,50 @@ export function EditableBox({ value, onChange, onCommit, containerRef }: Editabl
       if (!container || !arraste) return;
 
       const rect = container.getBoundingClientRect();
-      const dx = (evento.clientX - arraste.clienteXInicial) / rect.width;
-      const dy = (evento.clientY - arraste.clienteYInicial) / rect.height;
+      const dxPixels = evento.clientX - arraste.clienteXInicial;
+      const dyPixels = evento.clientY - arraste.clienteYInicial;
 
       if (arraste.tipo === "mover") {
-        const { x, y, largura, altura } = arraste.valorInicial;
+        const dx = dxPixels / rect.width;
+        const dy = dyPixels / rect.height;
+        const { x, y, largura, altura, rotacao } = arraste.valorInicial;
         onChange({
           x: limitar(x + dx, 0, 1 - largura),
           y: limitar(y + dy, 0, 1 - altura),
           largura,
           altura,
+          rotacao,
         });
         return;
       }
+
+      if (arraste.tipo === "girar") {
+        const { x, y, largura, altura } = arraste.valorInicial;
+        const centroX = rect.left + (x + largura / 2) * rect.width;
+        const centroY = rect.top + (y + altura / 2) * rect.height;
+        const anguloInicial = Math.atan2(
+          arraste.clienteYInicial - centroY,
+          arraste.clienteXInicial - centroX
+        );
+        const anguloAtual = Math.atan2(evento.clientY - centroY, evento.clientX - centroX);
+        const deltaGraus = ((anguloAtual - anguloInicial) * 180) / Math.PI;
+        onChange({
+          ...arraste.valorInicial,
+          rotacao: normalizarAngulo(arraste.valorInicial.rotacao + deltaGraus),
+        });
+        return;
+      }
+
+      // Redimensionar: o mouse se move no eixo da TELA, mas os lados da
+      // caixa estao no eixo DELA - se a caixa estiver girada, esses dois
+      // eixos nao coincidem mais. Sem essa correcao, arrastar uma alca
+      // de uma caixa girada puxava na direcao errada (a da tela, nao a
+      // da caixa).
+      const anguloRad = (arraste.valorInicial.rotacao * Math.PI) / 180;
+      const dxLocalPixels = dxPixels * Math.cos(anguloRad) + dyPixels * Math.sin(anguloRad);
+      const dyLocalPixels = -dxPixels * Math.sin(anguloRad) + dyPixels * Math.cos(anguloRad);
+      const dx = dxLocalPixels / rect.width;
+      const dy = dyLocalPixels / rect.height;
 
       onChange(redimensionar(arraste.valorInicial, arraste.alca, dx, dy));
     }
@@ -104,6 +144,7 @@ export function EditableBox({ value, onChange, onCommit, containerRef }: Editabl
         border: "2px solid rgba(21, 128, 61, 0.9)",
         cursor: "move",
         boxSizing: "border-box",
+        transform: `rotate(${value.rotacao}deg)`,
       }}
     >
       {ALCAS.map((alca) => (
@@ -122,6 +163,43 @@ export function EditableBox({ value, onChange, onCommit, containerRef }: Editabl
           style={posicaoDaAlca(alca)}
         />
       ))}
+
+      {/* Alca de rotacao: um circulo acima da caixa, ligado por uma
+          linha fina - arrasta-la em torno do centro da caixa gira ela
+          livremente (0-360°), estilo PowerPoint/Excel. */}
+      <div
+        style={{
+          position: "absolute",
+          left: "50%",
+          top: -ALTURA_HASTE_ROTACAO,
+          width: 1,
+          height: ALTURA_HASTE_ROTACAO,
+          backgroundColor: "#15803d",
+          transform: "translateX(-50%)",
+        }}
+      />
+      <div
+        onPointerDown={(evento) => {
+          evento.stopPropagation();
+          setArraste({
+            tipo: "girar",
+            clienteXInicial: evento.clientX,
+            clienteYInicial: evento.clientY,
+            valorInicial: value,
+          });
+        }}
+        style={{
+          position: "absolute",
+          left: "50%",
+          top: -ALTURA_HASTE_ROTACAO,
+          width: ESPESSURA_ALCA,
+          height: ESPESSURA_ALCA,
+          backgroundColor: "#15803d",
+          borderRadius: "50%",
+          transform: "translate(-50%, -50%)",
+          cursor: "grab",
+        }}
+      />
     </div>
   );
 }
@@ -151,10 +229,11 @@ function redimensionar(
     altura = novaAltura;
   }
 
-  return { x, y, largura, altura };
+  return { x, y, largura, altura, rotacao: inicial.rotacao };
 }
 
 const ESPESSURA_ALCA = 10;
+const ALTURA_HASTE_ROTACAO = 24;
 
 function posicaoDaAlca(alca: string): React.CSSProperties {
   const base: React.CSSProperties = {

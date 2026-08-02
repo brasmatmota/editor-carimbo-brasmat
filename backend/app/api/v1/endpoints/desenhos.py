@@ -145,6 +145,7 @@ def salvar_layout(
     layout.y = entrada.y
     layout.largura = entrada.largura
     layout.altura = entrada.altura
+    layout.rotacao = entrada.rotacao
 
     db.commit()
     db.refresh(layout)
@@ -295,6 +296,7 @@ def previsualizar_carimbo(
         "y": entrada.y,
         "largura": entrada.largura,
         "altura": entrada.altura,
+        "rotacao": entrada.rotacao,
     }
     conteudo_previa = gravar_carimbo(
         conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
@@ -324,6 +326,7 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
         "y": layout.y,
         "largura": layout.largura,
         "altura": layout.altura,
+        "rotacao": layout.rotacao,
     }
 
     conteudo_saida = gravar_carimbo(

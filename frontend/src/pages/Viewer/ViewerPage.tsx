@@ -1,10 +1,11 @@
 import * as pdfjsLib from "pdfjs-dist";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
-import { apiGet, apiGetBlob, apiPost, apiPostJsonBlob, apiPut, ApiError } from "@/services/api/client";
+import { apiGet, apiGetBlob, apiPost, apiPut, ApiError } from "@/services/api/client";
+import { calcularLayoutCarimbo, camposDoDesenho } from "@/services/stamp/layoutPreview";
 import type { Desenho, Layout } from "@/types";
 
 // Precisa apontar para o worker explicitamente - sem isso, o pdf.js
@@ -13,7 +14,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 // Posicao/tamanho padrao antes de existir uma IA de sugestao (Etapa 8) ou
 // um layout salvo: so um ponto de partida razoavel para o usuario ajustar.
-const CAIXA_PADRAO: CaixaRelativa = { x: 0.65, y: 0.05, largura: 0.3, altura: 0.15 };
+const CAIXA_PADRAO: CaixaRelativa = { x: 0.65, y: 0.05, largura: 0.3, altura: 0.15, rotacao: 0 };
 
 /**
  * Visualizador de um desenho: renderiza o PDF via PDF.js (canvas) e
@@ -27,12 +28,6 @@ export function ViewerPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const documentoRef = useRef<PDFDocumentProxy | null>(null);
-  const previaCanvasRef = useRef<HTMLCanvasElement>(null);
-  // pdf.js so aceita um render() por vez por pagina - sem cancelar o
-  // anterior explicitamente antes de iniciar outro, os dois travam para
-  // sempre (nunca resolvem nem rejeitam). Guarda a task em andamento
-  // para poder cancelar quando um novo ciclo de previa comeca.
-  const previaRenderTaskRef = useRef<RenderTask | null>(null);
 
   const [desenho, setDesenho] = useState<Desenho | null>(null);
   const [numPaginas, setNumPaginas] = useState(0);
@@ -48,8 +43,13 @@ export function ViewerPage() {
   const [mensagemGravar, setMensagemGravar] = useState<string | null>(null);
   const [verGerado, setVerGerado] = useState(false);
 
-  const [gerandoPrevia, setGerandoPrevia] = useState(false);
-  const [erroPrevia, setErroPrevia] = useState<string | null>(null);
+  // Tamanho real (em pixels) do container onde o PDF e renderizado -
+  // necessario para a previa instantanea do carimbo calcular o mesmo
+  // tamanho de fonte que o backend calcularia (que trabalha em pontos
+  // da pagina, nao em fracoes 0-1). Atualiza via ResizeObserver porque
+  // o tamanho so muda quando a pagina troca ou a janela redimensiona,
+  // nao a cada movimento da caixa.
+  const [tamanhoContainer, setTamanhoContainer] = useState({ largura: 0, altura: 0 });
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
@@ -73,7 +73,13 @@ export function ViewerPage() {
       .then((layout) => {
         setLayoutSalvo(layout);
         if (layout) {
-          setCaixa({ x: layout.x, y: layout.y, largura: layout.largura, altura: layout.altura });
+          setCaixa({
+            x: layout.x,
+            y: layout.y,
+            largura: layout.largura,
+            altura: layout.altura,
+            rotacao: layout.rotacao,
+          });
         }
       })
       .catch(() => {
@@ -135,59 +141,33 @@ export function ViewerPage() {
   const paginaDoCarimbo = layoutSalvo?.pagina ?? paginaAtual;
   const mostrarCaixa = !verGerado && numPaginas > 0 && paginaAtual === paginaDoCarimbo;
 
-  // Previa ao vivo: gera o carimbo de verdade (mesmo services/pdf do
-  // backend) na posicao atual da caixa, sem gravar nada - so pra o
-  // usuario ver como vai ficar antes de se comprometer com "Gravar
-  // carimbo". Com debounce (600ms) porque cada chamada refaz o PDF de
-  // verdade no backend - nao da pra rodar a cada pixel arrastado.
   useEffect(() => {
-    if (!mostrarCaixa) {
-      return;
-    }
+    const container = containerRef.current;
+    if (!container || !mostrarCaixa) return;
 
-    let cancelado = false;
-    setGerandoPrevia(true);
-    setErroPrevia(null);
-
-    const temporizador = setTimeout(() => {
-      apiPostJsonBlob(`/desenhos/${id}/preview`, { pagina: paginaAtual, ...caixa })
-        .then((blob) => blob.arrayBuffer())
-        .then((buffer) => pdfjsLib.getDocument({ data: buffer }).promise)
-        .then((documento) => documento.getPage(paginaAtual))
-        .then((pagina) => {
-          if (cancelado) return;
-          const canvas = previaCanvasRef.current;
-          const contexto = canvas?.getContext("2d");
-          if (!canvas || !contexto) return;
-
-          // Cancela a renderizacao anterior (se ainda estiver rolando)
-          // antes de iniciar outra - o pdf.js nao aceita dois render()
-          // simultaneos na mesma pagina.
-          previaRenderTaskRef.current?.cancel();
-
-          const viewport = pagina.getViewport({ scale: 1.2 });
-          canvas.width = viewport.width;
-          canvas.height = viewport.height;
-          const task = pagina.render({ canvasContext: contexto, viewport, canvas });
-          previaRenderTaskRef.current = task;
-          return task.promise;
-        })
-        .catch((erro) => {
-          // RenderingCancelledException e esperado quando cancelamos de
-          // proposito acima - nao e uma falha real, ignora silenciosamente.
-          if (cancelado || erro?.name === "RenderingCancelledException") return;
-          setErroPrevia("Não foi possível gerar a prévia.");
-        })
-        .finally(() => {
-          if (!cancelado) setGerandoPrevia(false);
-        });
-    }, 600);
-
-    return () => {
-      cancelado = true;
-      clearTimeout(temporizador);
+    const atualizarTamanho = () => {
+      const rect = container.getBoundingClientRect();
+      setTamanhoContainer({ largura: rect.width, altura: rect.height });
     };
-  }, [id, caixa, paginaAtual, mostrarCaixa]);
+
+    atualizarTamanho();
+    const observer = new ResizeObserver(atualizarTamanho);
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [mostrarCaixa, numPaginas, paginaAtual]);
+
+  // Previa instantanea do carimbo: mesmo algoritmo de encaixe de
+  // colunas/fonte de backend/app/services/pdf/pdf_writer.py, portado
+  // pra rodar no navegador (ver services/stamp/layoutPreview.ts) -
+  // atualiza a cada pixel arrastado, sem chamar o backend. Troca
+  // deliberada de precisao por velocidade (a metrica de fonte do
+  // navegador nao e identica a do PDF final).
+  const caixaLarguraPx = tamanhoContainer.largura * caixa.largura;
+  const caixaAlturaPx = tamanhoContainer.altura * caixa.altura;
+  const layoutPrevia = useMemo(() => {
+    if (!desenho || caixaLarguraPx <= 0 || caixaAlturaPx <= 0) return null;
+    return calcularLayoutCarimbo(camposDoDesenho(desenho), caixaLarguraPx, caixaAlturaPx);
+  }, [desenho, caixaLarguraPx, caixaAlturaPx]);
 
   async function salvarPosicao() {
     setSalvando(true);
@@ -290,35 +270,52 @@ export function ViewerPage() {
         </div>
       )}
 
-      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
-          <canvas ref={canvasRef} style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
-          {mostrarCaixa && (
-            <EditableBox
-              value={caixa}
-              onChange={setCaixa}
-              containerRef={containerRef}
-            />
-          )}
-        </div>
-
+      <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
+        <canvas ref={canvasRef} style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
         {mostrarCaixa && (
-          <div style={{ minWidth: 200 }}>
-            <p style={{ fontSize: 13, color: "#6b7280", marginBottom: 8 }}>
-              Prévia do carimbo {gerandoPrevia && "(atualizando…)"}
-            </p>
-            {erroPrevia ? (
-              <p style={{ fontSize: 13, color: "#b91c1c" }}>{erroPrevia}</p>
-            ) : (
-              <canvas
-                ref={previaCanvasRef}
+          <EditableBox
+            value={caixa}
+            onChange={setCaixa}
+            containerRef={containerRef}
+          />
+        )}
+        {mostrarCaixa && layoutPrevia && (
+          // pointerEvents: none para os cliques/arrastos continuarem
+          // indo para o EditableBox por baixo, nao para o texto da previa.
+          <div
+            style={{
+              position: "absolute",
+              left: `${caixa.x * 100}%`,
+              top: `${caixa.y * 100}%`,
+              width: `${caixa.largura * 100}%`,
+              height: `${caixa.altura * 100}%`,
+              overflow: "hidden",
+              pointerEvents: "none",
+              transform: `rotate(${caixa.rotacao}deg)`,
+            }}
+          >
+            {layoutPrevia.campos.map((campo, indice) => (
+              <div
+                key={indice}
                 style={{
-                  border: "1px solid #e2e4e8",
-                  maxWidth: "100%",
-                  opacity: gerandoPrevia ? 0.5 : 1,
+                  position: "absolute",
+                  left: `${(campo.x / caixaLarguraPx) * 100}%`,
+                  top: `${(campo.y / caixaAlturaPx) * 100}%`,
+                  width: `${(campo.largura / caixaLarguraPx) * 100}%`,
+                  height: `${(campo.altura / caixaAlturaPx) * 100}%`,
+                  fontSize: layoutPrevia.tamanhoFonte,
+                  lineHeight: `${layoutPrevia.tamanhoFonte * 1.75}px`,
+                  fontFamily: "Helvetica, Arial, sans-serif",
+                  color: "#000",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  padding: "0 1.5px",
+                  boxSizing: "border-box",
                 }}
-              />
-            )}
+              >
+                {campo.texto}
+              </div>
+            ))}
           </div>
         )}
       </div>

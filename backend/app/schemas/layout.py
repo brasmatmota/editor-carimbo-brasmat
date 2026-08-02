@@ -10,6 +10,7 @@ class LayoutEntrada(BaseModel):
     y: float = Field(..., ge=0.0, le=1.0)
     largura: float = Field(..., gt=0.0, le=1.0)
     altura: float = Field(..., gt=0.0, le=1.0)
+    rotacao: float = 0.0
 
 
 class LayoutRead(LayoutEntrada):
