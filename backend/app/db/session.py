@@ -16,7 +16,12 @@ from app.core.config import get_settings
 
 settings = get_settings()
 
-engine = create_engine(settings.database_url)
+# pool_pre_ping: testa a conexao (SELECT leve) antes de cada uso e
+# descarta silenciosamente as que estiverem mortas - sem isso, uma
+# conexao do pool que ficou ociosa por um tempo (comum com o session
+# pooler do Supabase) causava um 500 esporadico ("server closed the
+# connection unexpectedly") na primeira requisicao depois da ociosidade.
+engine = create_engine(settings.database_url, pool_pre_ping=True)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
