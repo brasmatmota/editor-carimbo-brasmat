@@ -138,3 +138,16 @@ export async function apiPut<T>(path: string, corpo: unknown): Promise<T> {
   }
   return response.json() as Promise<T>;
 }
+
+/** DELETE sem corpo de resposta (ex: apagar uma marcacao). */
+export async function apiDelete(path: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: "DELETE",
+    headers: _headersAutenticados(),
+  });
+  if (!response.ok) {
+    _tratarNaoAutenticado(response);
+    const erro = await response.json().catch(() => null);
+    throw new ApiError(response.status, erro?.detail ?? `Falha ao apagar ${path}`);
+  }
+}

@@ -49,8 +49,12 @@ export interface Desenho {
   carimbado_em: string | null;
   impresso: boolean;
   impresso_em: string | null;
+  marcacoes_gravadas: boolean;
+  marcacoes_gravadas_em: string | null;
   cor_impressao: "AZUL" | "ROSA" | "VERDE" | "AMARELO" | null;
 }
+
+export type Alinhamento = "esquerda" | "centro" | "direita";
 
 /** Espelha LayoutRead (backend/app/schemas/layout.py). */
 export interface Layout {
@@ -63,4 +67,25 @@ export interface Layout {
   altura: number;
   /** Graus, sentido horario, em torno do centro da caixa. */
   rotacao: number;
+  /** Alinhamento horizontal do conteudo do carimbo dentro da caixa. */
+  alinhamento: Alinhamento;
+}
+
+export interface PontoRelativo {
+  x: number;
+  y: number;
+}
+
+export type TipoMarcacao = "grifo" | "rabisco";
+
+/** Espelha MarcacaoRead (backend/app/schemas/marcacao.py). */
+export interface Marcacao {
+  id: number;
+  desenho_id: number;
+  pagina: number;
+  tipo: TipoMarcacao;
+  /** Relativos a pagina (0.0-1.0), mesma convencao do Layout. */
+  pontos: PontoRelativo[];
+  /** Pontos PDF (unidade fisica, igual fitz) - nao escala com o tamanho da pagina. */
+  espessura: number;
 }

@@ -10,7 +10,7 @@
  * usuario arrasta a caixa, em vez de fiel-mas-lento (que exigiria
  * gerar o PDF de verdade a cada ajuste). Ver ViewerPage.tsx.
  */
-import type { Desenho } from "@/types";
+import type { Alinhamento, Desenho } from "@/types";
 
 const MARGEM_INTERNA_PX = 1.5;
 const TAMANHO_FONTE_MINIMO = 4.0;
@@ -106,6 +106,14 @@ function estimarLinhas(quantidadeCampos: number, larguraCaixa: number, alturaCai
   return Math.ceil(quantidadeCampos / colunas);
 }
 
+/** Espelha _offset_alinhamento em backend/app/services/pdf/pdf_writer.py. */
+function offsetAlinhamento(alinhamento: Alinhamento, caixaLargura: number, larguraUsada: number): number {
+  const espacoSobrando = Math.max(0, caixaLargura - larguraUsada);
+  if (alinhamento === "direita") return espacoSobrando;
+  if (alinhamento === "centro") return espacoSobrando / 2;
+  return 0;
+}
+
 function agruparEmColunas(quantidadeCampos: number, linhasPorColuna: number): number[][] {
   const colunas: number[][] = [];
   for (let inicio = 0; inicio < quantidadeCampos; inicio += linhasPorColuna) {
@@ -134,7 +142,8 @@ export interface ResultadoLayout {
 export function calcularLayoutCarimbo(
   textos: string[],
   caixaLargura: number,
-  caixaAltura: number
+  caixaAltura: number,
+  alinhamento: Alinhamento = "esquerda"
 ): ResultadoLayout {
   let tamanhoFonte = Math.max(
     (caixaAltura / Math.max(1, estimarLinhas(textos.length, caixaLargura, caixaAltura))) * FRACAO_FONTE,
@@ -161,8 +170,9 @@ export function calcularLayoutCarimbo(
     tamanhoFonte = Math.max(tamanhoFonte * FATOR_ENCOLHER_FONTE, TAMANHO_FONTE_MINIMO);
   }
 
+  const larguraUsada = largurasColunas.reduce((total, largura) => total + largura, 0);
   const campos: CampoPosicionado[] = new Array(textos.length);
-  let x = 0;
+  let x = offsetAlinhamento(alinhamento, caixaLargura, larguraUsada);
   colunasDeIndices.forEach((coluna, indiceColuna) => {
     const largura = largurasColunas[indiceColuna];
     coluna.forEach((indice, linha) => {

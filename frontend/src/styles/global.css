@@ -17,6 +17,15 @@ body {
 /* Impressao em lote (ImprimirPage): esconde a interface do app e
    quebra pagina entre cada desenho, mostrando so o conteudo dos PDFs. */
 @media print {
+  /* Margem minima (nao zero) - sem espaco reservado, o Chrome/Edge para
+     de desenhar seu cabecalho/rodape padrao (data, titulo, link, numero
+     de pagina), e o desenho ocupa quase a folha inteira. Nao e zero
+     porque a maioria das impressoras tem uma area fisica não-imprimivel
+     na borda - uma margem minima evita corte/erro nelas. */
+  @page {
+    margin: 4mm;
+  }
+
   header,
   .sem-impressao {
     display: none !important;

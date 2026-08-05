@@ -1,4 +1,4 @@
-import type { ChangeEvent, ReactNode } from "react";
+import { type ChangeEvent, type DragEvent, type ReactNode, useState } from "react";
 
 interface UploadCardProps {
   title: string;
@@ -10,12 +10,38 @@ interface UploadCardProps {
   children?: ReactNode;
 }
 
+/** Extensoes aceitas (ex: ".xlsx,.xlsm" -> [".xlsx", ".xlsm"]). O <input
+ * type="file" accept> so filtra dentro do seletor nativo - um arrasto
+ * vindo do Explorer ignora isso, entao filtramos de novo aqui. */
+function extensoesAceitas(accept: string): string[] {
+  return accept
+    .split(",")
+    .map((extensao) => extensao.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/** Monta uma FileList "de verdade" (via DataTransfer) so com os arquivos
+ * que batem com `accept` - onFilesSelected espera FileList, igual o
+ * evento nativo do <input>, entao nao da pra so passar um array. */
+function filtrarPorExtensao(arquivos: FileList, accept: string): FileList {
+  const extensoes = extensoesAceitas(accept);
+  const dataTransfer = new DataTransfer();
+  Array.from(arquivos).forEach((arquivo) => {
+    if (extensoes.length === 0 || extensoes.some((extensao) => arquivo.name.toLowerCase().endsWith(extensao))) {
+      dataTransfer.items.add(arquivo);
+    }
+  });
+  return dataTransfer.files;
+}
+
 /**
- * Cartao de upload reutilizavel: cuida so da selecao de arquivo(s).
- * O resultado do upload (o que fazer com os arquivos, como exibir a
- * resposta do backend) fica por conta de quem usa o componente -
- * Excel e PDFs tem formatos de resultado bem diferentes para isso
- * virar responsabilidade do card.
+ * Cartao de upload reutilizavel: cuida so da selecao de arquivo(s), seja
+ * por clique (abre o seletor nativo do SO - que ja suporta Ctrl/Shift+
+ * clique pra multiplos arquivos quando `multiple` esta ligado) ou por
+ * arrastar-e-soltar. O resultado do upload (o que fazer com os arquivos,
+ * como exibir a resposta do backend) fica por conta de quem usa o
+ * componente - Excel e PDFs tem formatos de resultado bem diferentes
+ * para isso virar responsabilidade do card.
  */
 export function UploadCard({
   title,
@@ -26,6 +52,8 @@ export function UploadCard({
   onFilesSelected,
   children,
 }: UploadCardProps) {
+  const [arrastandoSobre, setArrastandoSobre] = useState(false);
+
   function handleChange(event: ChangeEvent<HTMLInputElement>) {
     if (event.target.files && event.target.files.length > 0) {
       onFilesSelected(event.target.files);
@@ -33,14 +61,44 @@ export function UploadCard({
     event.target.value = "";
   }
 
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    if (disabled) return;
+    setArrastandoSobre(true);
+  }
+
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setArrastandoSobre(false);
+  }
+
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setArrastandoSobre(false);
+    if (disabled) return;
+
+    const arquivos = event.dataTransfer.files;
+    if (!arquivos || arquivos.length === 0) return;
+
+    const filtrados = filtrarPorExtensao(arquivos, accept);
+    if (filtrados.length === 0) return;
+
+    onFilesSelected(filtrados);
+  }
+
   return (
     <div
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       style={{
-        border: "1px solid #e2e4e8",
+        border: arrastandoSobre ? "2px dashed #111827" : "1px solid #e2e4e8",
         borderRadius: 8,
         padding: 20,
         flex: 1,
         minWidth: 280,
+        backgroundColor: arrastandoSobre ? "#f3f4f6" : undefined,
+        transition: "background-color 0.1s, border-color 0.1s",
       }}
     >
       <h2 style={{ fontSize: 16, marginBottom: 4 }}>{title}</h2>
@@ -66,6 +124,7 @@ export function UploadCard({
           style={{ display: "none" }}
         />
       </label>
+      <span style={{ marginLeft: 10, fontSize: 12, color: "#9ca3af" }}>ou arraste os arquivos aqui</span>
       <div style={{ marginTop: 16 }}>{children}</div>
     </div>
   );

@@ -3,10 +3,27 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
-import { apiGet, apiGetBlob, apiPost, apiPut, ApiError } from "@/services/api/client";
+import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
+import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
 import { calcularLayoutCarimbo, camposDoDesenho } from "@/services/stamp/layoutPreview";
-import type { Desenho, Layout } from "@/types";
+import type { Alinhamento, Desenho, Layout, Marcacao, TipoMarcacao } from "@/types";
+
+// Espessura padrao (px de tela) para o proximo grifo/rabisco desenhado -
+// grifo comeca mais grosso (marca-texto), rabisco mais fino (caneta).
+const ESPESSURA_PADRAO: Record<TipoMarcacao, number> = { grifo: 10, rabisco: 3 };
+
+// Escala fixa usada pra renderizar a pagina no canvas (ver useEffect de
+// render mais abaixo) - reaproveitada tambem pra converter espessura de
+// pixels de tela pra pontos PDF (unidade que o backend usa), ja que
+// viewport.width = larguraDaPaginaEmPontos * ESCALA_RENDER.
+const ESCALA_RENDER = 1.5;
+
+// Delay do debounce ao ajustar a espessura de uma marcacao ja selecionada
+// pelo slider - o evento de "range" dispara a cada pixel arrastado; sem
+// isso, cada tick viraria uma chamada PUT separada.
+const DEBOUNCE_ESPESSURA_MS = 400;
 
 // Precisa apontar para o worker explicitamente - sem isso, o pdf.js
 // tenta resolver via CDN por padrao, o que falha em ambiente offline.
@@ -15,6 +32,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 // Posicao/tamanho padrao antes de existir uma IA de sugestao (Etapa 8) ou
 // um layout salvo: so um ponto de partida razoavel para o usuario ajustar.
 const CAIXA_PADRAO: CaixaRelativa = { x: 0.65, y: 0.05, largura: 0.3, altura: 0.15, rotacao: 0 };
+const ALINHAMENTO_PADRAO: Alinhamento = "esquerda";
 
 /**
  * Visualizador de um desenho: renderiza o PDF via PDF.js (canvas) e
@@ -36,12 +54,36 @@ export function ViewerPage() {
 
   const [layoutSalvo, setLayoutSalvo] = useState<Layout | null>(null);
   const [caixa, setCaixa] = useState<CaixaRelativa>(CAIXA_PADRAO);
+  // Alinhamento do CONTEUDO do carimbo dentro da caixa (esquerda/centro/
+  // direita, igual Word) - separado de `caixa` de proposito: EditableBox
+  // e um primitivo generico de geometria (posicao/tamanho/rotacao), nao
+  // sabe nada sobre "alinhar texto". Persistido junto no mesmo Layout.
+  const [alinhamento, setAlinhamento] = useState<Alinhamento>(ALINHAMENTO_PADRAO);
   const [salvando, setSalvando] = useState(false);
   const [mensagemSalvar, setMensagemSalvar] = useState<string | null>(null);
 
   const [gravando, setGravando] = useState(false);
   const [mensagemGravar, setMensagemGravar] = useState<string | null>(null);
   const [verGerado, setVerGerado] = useState(false);
+
+  // Grifar/rabiscar: "mover" e o modo padrao/atual (caixa do carimbo); os
+  // outros desligam a interacao da caixa e ligam a do SVG de marcacoes
+  // (ver MarcacoesLayer). `marcacoes` guarda sempre a espessura em pontos
+  // PDF (mesma unidade da API/banco) - a conversao pra pixels de tela
+  // (unidade que o SVG entende) acontece so na hora de renderizar, via
+  // `marcacoesParaExibir` mais abaixo.
+  const [modoMarcacao, setModoMarcacao] = useState<ModoMarcacao | "mover">("mover");
+  const [marcacoes, setMarcacoes] = useState<Marcacao[]>([]);
+  const [marcacaoSelecionadaId, setMarcacaoSelecionadaId] = useState<number | null>(null);
+  const [espessuraPorTipo, setEspessuraPorTipo] = useState<Record<TipoMarcacao, number>>(ESPESSURA_PADRAO);
+  const [mensagemMarcacao, setMensagemMarcacao] = useState<string | null>(null);
+  const [gravandoMarcacoes, setGravandoMarcacoes] = useState(false);
+  const [mensagemGravarMarcacoes, setMensagemGravarMarcacoes] = useState<string | null>(null);
+  const proximoIdLocalRef = useRef(-1);
+  const debounceEspessuraRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const espessuraPendenteRef = useRef<{ marcacaoId: number; corpo: Omit<Marcacao, "id" | "desenho_id"> } | null>(
+    null
+  );
 
   // Tamanho real (em pixels) do container onde o PDF e renderizado -
   // necessario para a previa instantanea do carimbo calcular o mesmo
@@ -50,23 +92,44 @@ export function ViewerPage() {
   // o tamanho so muda quando a pagina troca ou a janela redimensiona,
   // nao a cada movimento da caixa.
   const [tamanhoContainer, setTamanhoContainer] = useState({ largura: 0, altura: 0 });
+  // Tamanho da pagina atual em pontos PDF (nao pixels) - junto com
+  // tamanhoContainer, da o fator de conversao px<->pt da espessura das
+  // marcacoes. Atualiza junto com o render do canvas (mesmo viewport).
+  const [paginaPontos, setPaginaPontos] = useState({ largura: 0, altura: 0 });
 
   useEffect(() => {
+    // Reseta o estado de marcacoes ao trocar de desenho - sem isso, os
+    // grifos/rabiscos de um desenho vazariam pro proximo (o componente da
+    // pagina continua montado quando so o :id da rota muda), ate a busca
+    // abaixo devolver as marcacoes salvas de verdade desse desenho.
+    setMarcacoes([]);
+    setMarcacaoSelecionadaId(null);
+    setModoMarcacao("mover");
+    setMensagemMarcacao(null);
+    setCaixa(CAIXA_PADRAO);
+    setAlinhamento(ALINHAMENTO_PADRAO);
+
     apiGet<Desenho[]>("/desenhos")
       .then((lista) => {
         const encontrado = lista.find((item) => String(item.id) === id) ?? null;
         setDesenho(encontrado);
-        // Se ja foi carimbado, mostra direto o resultado gravado - assim
-        // o usuario ve de cara "ja foi feito, foi aqui" em vez de cair na
-        // pagina original com a caixa, arriscando gravar de novo em
-        // outro lugar por engano.
-        if (encontrado?.carimbado) {
+        // Se ja foi carimbado e/ou tem marcacoes gravadas, mostra direto o
+        // resultado gravado - assim o usuario ve de cara "ja foi feito, foi
+        // aqui" em vez de cair na pagina original arriscando gravar de novo
+        // por engano.
+        if (encontrado?.carimbado || encontrado?.marcacoes_gravadas) {
           setVerGerado(true);
         }
       })
       .catch(() => {
         // Nao critico: o cabecalho so perde codigo/cliente, o PDF carrega
         // independentemente disso.
+      });
+
+    apiGet<Marcacao[]>(`/desenhos/${id}/marcacoes`)
+      .then(setMarcacoes)
+      .catch(() => {
+        // Sem marcacoes salvas ainda ou backend indisponivel: fica vazio.
       });
 
     apiGet<Layout | null>(`/desenhos/${id}/layout`)
@@ -80,6 +143,7 @@ export function ViewerPage() {
             altura: layout.altura,
             rotacao: layout.rotacao,
           });
+          setAlinhamento(layout.alinhamento);
         }
       })
       .catch(() => {
@@ -124,12 +188,13 @@ export function ViewerPage() {
     let cancelado = false;
     documento.getPage(paginaAtual).then(async (pagina) => {
       if (cancelado) return;
-      const viewport = pagina.getViewport({ scale: 1.5 });
+      const viewport = pagina.getViewport({ scale: ESCALA_RENDER });
       const contexto = canvas.getContext("2d");
       if (!contexto) return;
 
       canvas.width = viewport.width;
       canvas.height = viewport.height;
+      setPaginaPontos({ largura: viewport.width / ESCALA_RENDER, altura: viewport.height / ESCALA_RENDER });
       await pagina.render({ canvasContext: contexto, viewport, canvas }).promise;
     });
 
@@ -140,10 +205,16 @@ export function ViewerPage() {
 
   const paginaDoCarimbo = layoutSalvo?.pagina ?? paginaAtual;
   const mostrarCaixa = !verGerado && numPaginas > 0 && paginaAtual === paginaDoCarimbo;
+  // Marcacoes (grifo/rabisco) podem ir em qualquer pagina, nao so na do
+  // carimbo - por isso essa condicao e mais ampla que mostrarCaixa.
+  const mostrarFerramentasMarcacao = !verGerado && numPaginas > 0;
+  // Existe um PDF gerado pra ver/baixar se o carimbo e/ou as marcacoes ja
+  // foram gravados pelo menos uma vez - independentes um do outro.
+  const temPdfGerado = Boolean(desenho?.carimbado || desenho?.marcacoes_gravadas);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !mostrarCaixa) return;
+    if (!container || !mostrarFerramentasMarcacao) return;
 
     const atualizarTamanho = () => {
       const rect = container.getBoundingClientRect();
@@ -154,7 +225,7 @@ export function ViewerPage() {
     const observer = new ResizeObserver(atualizarTamanho);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mostrarCaixa, numPaginas, paginaAtual]);
+  }, [mostrarFerramentasMarcacao, numPaginas, paginaAtual]);
 
   // Previa instantanea do carimbo: mesmo algoritmo de encaixe de
   // colunas/fonte de backend/app/services/pdf/pdf_writer.py, portado
@@ -166,8 +237,26 @@ export function ViewerPage() {
   const caixaAlturaPx = tamanhoContainer.altura * caixa.altura;
   const layoutPrevia = useMemo(() => {
     if (!desenho || caixaLarguraPx <= 0 || caixaAlturaPx <= 0) return null;
-    return calcularLayoutCarimbo(camposDoDesenho(desenho), caixaLarguraPx, caixaAlturaPx);
-  }, [desenho, caixaLarguraPx, caixaAlturaPx]);
+    return calcularLayoutCarimbo(camposDoDesenho(desenho), caixaLarguraPx, caixaAlturaPx, alinhamento);
+  }, [desenho, caixaLarguraPx, caixaAlturaPx, alinhamento]);
+
+  // Fator de conversao entre pixels de tela (unidade que o SVG de
+  // marcacoes desenha) e pontos PDF (unidade que a API/banco guardam,
+  // igual `fitz` usa) - depende do tamanho exibido da pagina atual, por
+  // isso so e valido enquanto os dois estados abaixo ja tiverem sido
+  // medidos (ver useEffect do ResizeObserver e o render do canvas).
+  const pxPorPonto = paginaPontos.largura > 0 ? tamanhoContainer.largura / paginaPontos.largura : 0;
+  const pxParaPontos = (px: number) => (pxPorPonto > 0 ? px / pxPorPonto : px);
+  const pontosParaPx = (pt: number) => (pxPorPonto > 0 ? pt * pxPorPonto : pt);
+
+  // `marcacoes` guarda espessura em pontos PDF (o mesmo que a API
+  // devolve/espera) - so aqui, na hora de desenhar, ela vira pixels de
+  // tela pro MarcacoesLayer entender.
+  const marcacoesParaExibir = useMemo(
+    () => marcacoes.map((marcacao) => ({ ...marcacao, espessura: pontosParaPx(marcacao.espessura) })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [marcacoes, pxPorPonto]
+  );
 
   async function salvarPosicao() {
     setSalvando(true);
@@ -176,6 +265,7 @@ export function ViewerPage() {
       const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, {
         pagina: paginaAtual,
         ...caixa,
+        alinhamento,
       });
       setLayoutSalvo(layout);
       setMensagemSalvar("Posição salva.");
@@ -188,8 +278,125 @@ export function ViewerPage() {
 
   function cancelarEdicao() {
     setCaixa(layoutSalvo ? { ...layoutSalvo } : CAIXA_PADRAO);
+    setAlinhamento(layoutSalvo ? layoutSalvo.alinhamento : ALINHAMENTO_PADRAO);
     setMensagemSalvar(null);
   }
+
+  function criarMarcacao(nova: Omit<Marcacao, "id" | "desenho_id">) {
+    // Mostra o traco na hora (id negativo/local, provisorio) enquanto o
+    // POST esta em voo - sem isso, o traco desenhado sumiria por um
+    // instante entre soltar o mouse e a API responder. `nova.espessura`
+    // chega em pixels (unidade do MarcacoesLayer); guardamos em pontos
+    // PDF, igual tudo mais em `marcacoes`.
+    const espessuraPt = pxParaPontos(nova.espessura);
+    const idProvisorio = proximoIdLocalRef.current--;
+    const provisoria: Marcacao = { ...nova, espessura: espessuraPt, id: idProvisorio, desenho_id: Number(id) };
+    setMarcacoes((atual) => [...atual, provisoria]);
+    setMensagemMarcacao(null);
+
+    apiPostJson<Marcacao>(`/desenhos/${id}/marcacoes`, { ...nova, espessura: espessuraPt })
+      .then((criada) => {
+        setMarcacoes((atual) => atual.map((marcacao) => (marcacao.id === idProvisorio ? criada : marcacao)));
+      })
+      .catch((erro) => {
+        setMarcacoes((atual) => atual.filter((marcacao) => marcacao.id !== idProvisorio));
+        setMensagemMarcacao(erro instanceof ApiError ? erro.message : "Falha ao salvar a marcação.");
+      });
+  }
+
+  async function apagarMarcacaoSelecionada() {
+    if (marcacaoSelecionadaId == null) return;
+    const idParaApagar = marcacaoSelecionadaId;
+    setMensagemMarcacao(null);
+    try {
+      await apiDelete(`/desenhos/${id}/marcacoes/${idParaApagar}`);
+      setMarcacoes((atual) => atual.filter((marcacao) => marcacao.id !== idParaApagar));
+      setMarcacaoSelecionadaId(null);
+    } catch (erro) {
+      setMensagemMarcacao(erro instanceof ApiError ? erro.message : "Falha ao apagar a marcação.");
+    }
+  }
+
+  function mudarEspessura(valorPx: number) {
+    if (modoMarcacao === "selecionar" && marcacaoSelecionadaId != null) {
+      const valorPt = pxParaPontos(valorPx);
+      const marcacaoAtual = marcacoes.find((marcacao) => marcacao.id === marcacaoSelecionadaId);
+      if (!marcacaoAtual) return;
+
+      setMarcacoes((atual) =>
+        atual.map((marcacao) =>
+          marcacao.id === marcacaoSelecionadaId ? { ...marcacao, espessura: valorPt } : marcacao
+        )
+      );
+
+      // Debounce: o input "range" dispara a cada pixel arrastado - so
+      // manda pra API quando o usuario parar de mexer no slider. Guarda
+      // o pendente numa ref (nao so no timer) pra poder "flushar" na
+      // hora se o usuario trocar de marcacao selecionada antes dos
+      // 400ms passarem (ver useEffect abaixo) - sem isso, o ultimo ajuste
+      // de espessura da marcacao anterior seria descartado em silencio.
+      if (debounceEspessuraRef.current) clearTimeout(debounceEspessuraRef.current);
+      const corpo = { pagina: marcacaoAtual.pagina, tipo: marcacaoAtual.tipo, pontos: marcacaoAtual.pontos, espessura: valorPt };
+      espessuraPendenteRef.current = { marcacaoId: marcacaoSelecionadaId, corpo };
+      debounceEspessuraRef.current = setTimeout(() => {
+        espessuraPendenteRef.current = null;
+        apiPut<Marcacao>(`/desenhos/${id}/marcacoes/${marcacaoSelecionadaId}`, corpo).catch((erro) => {
+          setMensagemMarcacao(erro instanceof ApiError ? erro.message : "Falha ao salvar a espessura.");
+        });
+      }, DEBOUNCE_ESPESSURA_MS);
+      return;
+    }
+    if (modoMarcacao === "grifo" || modoMarcacao === "rabisco") {
+      setEspessuraPorTipo((atual) => ({ ...atual, [modoMarcacao]: valorPx }));
+    }
+  }
+
+  async function gravarMarcacoesNoPdf() {
+    setGravandoMarcacoes(true);
+    setMensagemGravarMarcacoes(null);
+    try {
+      const atualizado = await apiPost<Desenho>(`/desenhos/${id}/gravar-marcacoes`);
+      setDesenho(atualizado);
+      setMensagemGravarMarcacoes("Marcações gravadas.");
+      setVerGerado(true);
+    } catch (erro) {
+      setMensagemGravarMarcacoes(erro instanceof ApiError ? erro.message : "Falha ao gravar as marcações.");
+    } finally {
+      setGravandoMarcacoes(false);
+    }
+  }
+
+  // Apaga a marcacao selecionada com Delete/Backspace - so registra o
+  // listener enquanto ha algo selecionado, pra nao capturar essas teclas
+  // globalmente o tempo todo (nao ha nenhum campo de texto na pagina hoje,
+  // mas e um habito seguro de qualquer forma).
+  useEffect(() => {
+    if (modoMarcacao !== "selecionar" || marcacaoSelecionadaId == null) return;
+    function aoTeclar(evento: KeyboardEvent) {
+      if (evento.key === "Delete" || evento.key === "Backspace") {
+        void apagarMarcacaoSelecionada();
+      }
+    }
+    window.addEventListener("keydown", aoTeclar);
+    return () => window.removeEventListener("keydown", aoTeclar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modoMarcacao, marcacaoSelecionadaId]);
+
+  // Flush do debounce de espessura ao trocar a marcacao selecionada (ou
+  // sair da pagina) - roda como cleanup, ou seja, ANTES da proxima
+  // selecao ja estar em vigor, entao ainda pega o pendente da marcacao
+  // que estava selecionada antes da troca.
+  useEffect(() => {
+    return () => {
+      const pendente = espessuraPendenteRef.current;
+      if (!pendente || !debounceEspessuraRef.current) return;
+      clearTimeout(debounceEspessuraRef.current);
+      espessuraPendenteRef.current = null;
+      apiPut(`/desenhos/${id}/marcacoes/${pendente.marcacaoId}`, pendente.corpo).catch(() => {
+        setMensagemMarcacao("Falha ao salvar a espessura.");
+      });
+    };
+  }, [id, marcacaoSelecionadaId]);
 
   async function baixarPdfGerado() {
     // Blob + link temporario (nao <a href> direto) porque a rota exige
@@ -214,6 +421,7 @@ export function ViewerPage() {
       const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, {
         pagina: paginaAtual,
         ...caixa,
+        alinhamento,
       });
       setLayoutSalvo(layout);
 
@@ -240,7 +448,7 @@ export function ViewerPage() {
       )}
       {verGerado && (
         <p style={{ color: "#15803d", fontSize: 13, marginBottom: 12 }}>
-          Mostrando o PDF já carimbado.
+          Mostrando o PDF gerado (com carimbo e/ou marcações já gravados).
         </p>
       )}
 
@@ -270,13 +478,76 @@ export function ViewerPage() {
         </div>
       )}
 
+      {mostrarFerramentasMarcacao && (
+        <div style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <BotaoAtivo ativo={modoMarcacao === "mover"} onClick={() => setModoMarcacao("mover")}>
+            Mover carimbo
+          </BotaoAtivo>
+          <BotaoAtivo ativo={modoMarcacao === "grifo"} onClick={() => setModoMarcacao("grifo")}>
+            Grifar
+          </BotaoAtivo>
+          <BotaoAtivo ativo={modoMarcacao === "rabisco"} onClick={() => setModoMarcacao("rabisco")}>
+            Rabiscar
+          </BotaoAtivo>
+          <BotaoAtivo ativo={modoMarcacao === "selecionar"} onClick={() => setModoMarcacao("selecionar")}>
+            Selecionar marcação
+          </BotaoAtivo>
+
+          {(modoMarcacao === "grifo" || modoMarcacao === "rabisco") && (
+            <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
+              Espessura
+              <input
+                type="range"
+                min={1}
+                max={24}
+                value={espessuraPorTipo[modoMarcacao]}
+                onChange={(evento) => mudarEspessura(Number(evento.target.value))}
+              />
+            </label>
+          )}
+
+          {modoMarcacao === "selecionar" && marcacaoSelecionadaId != null && (
+            <>
+              <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
+                Espessura
+                <input
+                  type="range"
+                  min={1}
+                  max={24}
+                  value={marcacoesParaExibir.find((marcacao) => marcacao.id === marcacaoSelecionadaId)?.espessura ?? 1}
+                  onChange={(evento) => mudarEspessura(Number(evento.target.value))}
+                />
+              </label>
+              <button type="button" onClick={() => void apagarMarcacaoSelecionada()} style={{ fontSize: 13 }}>
+                Apagar marcação
+              </button>
+            </>
+          )}
+          {mensagemMarcacao && <span style={{ fontSize: 13, color: "#b91c1c" }}>{mensagemMarcacao}</span>}
+        </div>
+      )}
+
       <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
         <canvas ref={canvasRef} style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
         {mostrarCaixa && (
-          <EditableBox
-            value={caixa}
-            onChange={setCaixa}
-            containerRef={containerRef}
+          <div style={{ position: "absolute", inset: 0, pointerEvents: modoMarcacao === "mover" ? "auto" : "none" }}>
+            <EditableBox
+              value={caixa}
+              onChange={setCaixa}
+              containerRef={containerRef}
+            />
+          </div>
+        )}
+        {mostrarFerramentasMarcacao && (
+          <MarcacoesLayer
+            marcacoes={marcacoesParaExibir}
+            pagina={paginaAtual}
+            tamanhoContainer={tamanhoContainer}
+            modo={modoMarcacao === "mover" ? null : modoMarcacao}
+            espessura={modoMarcacao === "grifo" || modoMarcacao === "rabisco" ? espessuraPorTipo[modoMarcacao] : 1}
+            selecionadaId={marcacaoSelecionadaId}
+            onCriar={criarMarcacao}
+            onSelecionar={setMarcacaoSelecionadaId}
           />
         )}
         {mostrarCaixa && layoutPrevia && (
@@ -321,7 +592,22 @@ export function ViewerPage() {
       </div>
 
       {mostrarCaixa && (
-        <div style={{ marginTop: 16, display: "flex", gap: 12, alignItems: "center" }}>
+        <div style={{ marginTop: 16, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontSize: 13, color: "#6b7280" }}>Alinhamento do conteúdo:</span>
+          <BotaoAtivo ativo={alinhamento === "esquerda"} onClick={() => setAlinhamento("esquerda")}>
+            Alinhar à esquerda
+          </BotaoAtivo>
+          <BotaoAtivo ativo={alinhamento === "centro"} onClick={() => setAlinhamento("centro")}>
+            Centralizar
+          </BotaoAtivo>
+          <BotaoAtivo ativo={alinhamento === "direita"} onClick={() => setAlinhamento("direita")}>
+            Alinhar à direita
+          </BotaoAtivo>
+        </div>
+      )}
+
+      {mostrarCaixa && (
+        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
           <button type="button" onClick={() => void salvarPosicao()} disabled={salvando}>
             {salvando ? "Salvando…" : "Salvar posição"}
           </button>
@@ -332,29 +618,39 @@ export function ViewerPage() {
         </div>
       )}
 
+      {mostrarFerramentasMarcacao && marcacoes.length > 0 && (
+        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
+          <button type="button" onClick={() => void gravarMarcacoesNoPdf()} disabled={gravandoMarcacoes}>
+            {gravandoMarcacoes ? "Gravando…" : "Gravar marcações"}
+          </button>
+          {mensagemGravarMarcacoes && <span style={{ fontSize: 13 }}>{mensagemGravarMarcacoes}</span>}
+        </div>
+      )}
+
       {layoutSalvo && (
         <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
           <button type="button" onClick={() => void gravarCarimbo()} disabled={gravando}>
             {gravando ? "Gravando…" : "Gravar carimbo"}
           </button>
           {mensagemGravar && <span style={{ fontSize: 13 }}>{mensagemGravar}</span>}
-          {desenho?.carimbado && (
-            <button type="button" onClick={() => setVerGerado((atual) => !atual)}>
-              {verGerado ? "Ver original" : "Ver PDF carimbado"}
-            </button>
-          )}
-          {desenho?.carimbado && (
-            // Baixa via blob (nao <a href> direto) porque a rota exige o
-            // header Authorization. O download em si (nao target="_blank")
-            // continua evitando que o navegador tente renderizar o PDF no
-            // visualizador nativo dele - isso ja causou tela preta com
-            // PyMuPDF em producao (ver 8fad30f). Forcando o download, o
-            // usuario abre com o app de PDF padrao do sistema, que
-            // imprime o arquivo de verdade.
-            <button type="button" onClick={() => void baixarPdfGerado()} style={{ fontSize: 13 }}>
-              Baixar PDF (para imprimir)
-            </button>
-          )}
+        </div>
+      )}
+
+      {temPdfGerado && (
+        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
+          <button type="button" onClick={() => setVerGerado((atual) => !atual)}>
+            {verGerado ? "Ver original" : "Ver PDF gerado"}
+          </button>
+          {/* Baixa via blob (nao <a href> direto) porque a rota exige o
+              header Authorization. O download em si (nao target="_blank")
+              continua evitando que o navegador tente renderizar o PDF no
+              visualizador nativo dele - isso ja causou tela preta com
+              PyMuPDF em producao (ver 8fad30f). Forcando o download, o
+              usuario abre com o app de PDF padrao do sistema, que
+              imprime o arquivo de verdade. */}
+          <button type="button" onClick={() => void baixarPdfGerado()} style={{ fontSize: 13 }}>
+            Baixar PDF (para imprimir)
+          </button>
         </div>
       )}
     </div>

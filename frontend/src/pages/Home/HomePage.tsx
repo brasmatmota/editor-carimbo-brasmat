@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
 import { HistoricoDesenhos } from "@/components/desenhos/HistoricoDesenhos";
@@ -145,28 +146,16 @@ export function HomePage() {
         {desenhos && (
           <>
             <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-              <button
-                type="button"
-                onClick={() => setAba("pendentes")}
-                disabled={aba === "pendentes"}
-              >
+              <BotaoAtivo ativo={aba === "pendentes"} onClick={() => setAba("pendentes")}>
                 Pendentes ({desenhos.filter((desenho) => !desenho.carimbado).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setAba("aguardando")}
-                disabled={aba === "aguardando"}
-              >
+              </BotaoAtivo>
+              <BotaoAtivo ativo={aba === "aguardando"} onClick={() => setAba("aguardando")}>
                 Aguardando impressão (
                 {desenhos.filter((desenho) => desenho.carimbado && !desenho.impresso).length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setAba("impressos")}
-                disabled={aba === "impressos"}
-              >
+              </BotaoAtivo>
+              <BotaoAtivo ativo={aba === "impressos"} onClick={() => setAba("impressos")}>
                 Impressos
-              </button>
+              </BotaoAtivo>
             </div>
 
             {aba === "pendentes" && (
