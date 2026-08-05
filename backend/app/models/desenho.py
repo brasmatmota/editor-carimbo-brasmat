@@ -46,6 +46,14 @@ class Desenho(Base):
     # impressora funcionou.
     impresso: Mapped[bool] = mapped_column(default=False)
     impresso_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Espelha carimbado/carimbado_em, mas para a gravacao de marcacoes
+    # (grifo/rabisco) - acao separada de "Gravar carimbo" (ver
+    # /desenhos/{id}/gravar-marcacoes). Fica independente de `carimbado`
+    # porque o usuario pode gravar so marcacoes sem nunca ter gravado o
+    # carimbo (ou vice-versa); serve tambem pra liberar a visualizacao do
+    # PDF gerado (/pdf-gerado) mesmo sem carimbo.
+    marcacoes_gravadas: Mapped[bool] = mapped_column(default=False)
+    marcacoes_gravadas_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     criado_em: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc)
     )

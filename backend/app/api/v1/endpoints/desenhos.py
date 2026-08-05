@@ -18,12 +18,14 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.desenho import Desenho
 from app.models.layout import Layout
+from app.models.marcacao import Marcacao
 from app.schemas.desenho import DesenhoRead
 from app.schemas.email import EnviarEmailEntrada
 from app.schemas.layout import LayoutEntrada, LayoutRead
+from app.schemas.marcacao import MarcacaoEntrada, MarcacaoRead
 from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
 from app.services.matching.drawing_matcher import associar
-from app.services.pdf.pdf_writer import gravar_carimbo
+from app.services.pdf.pdf_writer import MarcacaoDesenho, gravar_carimbo, gravar_marcacoes
 from app.services.producao.agrupamento import mesclar_pdfs, montar_zip
 from app.services.producao.cor_impressao import calcular_cor_impressao
 from app.services.producao.email_sender import EmailNaoConfiguradoError, enviar_email_com_anexo
@@ -146,6 +148,7 @@ def salvar_layout(
     layout.largura = entrada.largura
     layout.altura = entrada.altura
     layout.rotacao = entrada.rotacao
+    layout.alinhamento = entrada.alinhamento
 
     db.commit()
     db.refresh(layout)
@@ -253,6 +256,16 @@ def _carimbados_por_cor(db: Session, cor: str | None) -> list[tuple[str, bytes]]
     return arquivos
 
 
+def _marcacoes_do_desenho(db: Session, desenho_id: int) -> list[MarcacaoDesenho]:
+    marcacoes = db.query(Marcacao).filter(Marcacao.desenho_id == desenho_id).all()
+    return [
+        MarcacaoDesenho(
+            pagina=marcacao.pagina, tipo=marcacao.tipo, pontos=marcacao.pontos, espessura=marcacao.espessura
+        )
+        for marcacao in marcacoes
+    ]
+
+
 def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
     """Monta os valores do template a partir dos dados ja persistidos do desenho."""
     return {
@@ -297,6 +310,7 @@ def previsualizar_carimbo(
         "largura": entrada.largura,
         "altura": entrada.altura,
         "rotacao": entrada.rotacao,
+        "alinhamento": entrada.alinhamento,
     }
     conteudo_previa = gravar_carimbo(
         conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
@@ -327,11 +341,18 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
         "largura": layout.largura,
         "altura": layout.altura,
         "rotacao": layout.rotacao,
+        "alinhamento": layout.alinhamento,
     }
 
+    # Regrava sempre a partir do PDF original (nunca do ultimo gerado) e
+    # reaplica as marcacoes existentes por cima do carimbo - assim
+    # "Gravar carimbo" nunca apaga grifos/rabiscos ja gravados
+    # anteriormente (ver /gravar-marcacoes, que faz o mesmo na direcao
+    # oposta).
     conteudo_saida = gravar_carimbo(
         conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
     )
+    conteudo_saida = gravar_marcacoes(conteudo_saida, _marcacoes_do_desenho(db, desenho_id))
     storage.salvar(
         f"{settings.generated_prefix}/{_nome_arquivo_gerado(desenho)}",
         conteudo_saida,
@@ -345,11 +366,13 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
     return _para_leitura(desenho)
 
 
-@router.get("/{desenho_id}/pdf-gerado", summary="Retorna os bytes do PDF ja carimbado")
+@router.get("/{desenho_id}/pdf-gerado", summary="Retorna os bytes do PDF ja carimbado e/ou marcado")
 def obter_pdf_gerado(desenho_id: int, db: Session = Depends(get_db)) -> Response:
     desenho = db.get(Desenho, desenho_id)
-    if desenho is None or not desenho.carimbado or desenho.nome_arquivo_pdf is None:
-        raise HTTPException(404, "Este desenho ainda nao foi carimbado.")
+    if desenho is None or desenho.nome_arquivo_pdf is None:
+        raise HTTPException(404, "Desenho nao encontrado ou sem PDF associado.")
+    if not (desenho.carimbado or desenho.marcacoes_gravadas):
+        raise HTTPException(404, "Este desenho ainda nao foi carimbado nem tem marcacoes gravadas.")
 
     try:
         conteudo = storage.ler(f"{get_settings().generated_prefix}/{_nome_arquivo_gerado(desenho)}")
@@ -357,6 +380,121 @@ def obter_pdf_gerado(desenho_id: int, db: Session = Depends(get_db)) -> Response
         raise HTTPException(404, "Arquivo gerado nao existe mais no storage.") from erro
 
     return Response(content=conteudo, media_type="application/pdf")
+
+
+@router.get("/{desenho_id}/marcacoes", summary="Lista as marcacoes (grifos/rabiscos) do desenho")
+def listar_marcacoes(desenho_id: int, db: Session = Depends(get_db)) -> list[MarcacaoRead]:
+    return db.query(Marcacao).filter(Marcacao.desenho_id == desenho_id).order_by(Marcacao.id).all()
+
+
+@router.post("/{desenho_id}/marcacoes", summary="Cria uma nova marcacao (grifo ou rabisco)")
+def criar_marcacao(
+    desenho_id: int, entrada: MarcacaoEntrada, db: Session = Depends(get_db)
+) -> MarcacaoRead:
+    if db.get(Desenho, desenho_id) is None:
+        raise HTTPException(404, "Desenho nao encontrado.")
+
+    marcacao = Marcacao(
+        desenho_id=desenho_id,
+        pagina=entrada.pagina,
+        tipo=entrada.tipo,
+        pontos=[ponto.model_dump() for ponto in entrada.pontos],
+        espessura=entrada.espessura,
+    )
+    db.add(marcacao)
+    db.commit()
+    db.refresh(marcacao)
+    return marcacao
+
+
+@router.put("/{desenho_id}/marcacoes/{marcacao_id}", summary="Edita uma marcacao existente")
+def editar_marcacao(
+    desenho_id: int, marcacao_id: int, entrada: MarcacaoEntrada, db: Session = Depends(get_db)
+) -> MarcacaoRead:
+    marcacao = (
+        db.query(Marcacao)
+        .filter(Marcacao.id == marcacao_id, Marcacao.desenho_id == desenho_id)
+        .first()
+    )
+    if marcacao is None:
+        raise HTTPException(404, "Marcacao nao encontrada.")
+
+    marcacao.pagina = entrada.pagina
+    marcacao.tipo = entrada.tipo
+    marcacao.pontos = [ponto.model_dump() for ponto in entrada.pontos]
+    marcacao.espessura = entrada.espessura
+
+    db.commit()
+    db.refresh(marcacao)
+    return marcacao
+
+
+@router.delete("/{desenho_id}/marcacoes/{marcacao_id}", status_code=204, summary="Apaga uma marcacao")
+def apagar_marcacao(desenho_id: int, marcacao_id: int, db: Session = Depends(get_db)) -> None:
+    marcacao = (
+        db.query(Marcacao)
+        .filter(Marcacao.id == marcacao_id, Marcacao.desenho_id == desenho_id)
+        .first()
+    )
+    if marcacao is None:
+        raise HTTPException(404, "Marcacao nao encontrada.")
+
+    db.delete(marcacao)
+    db.commit()
+
+
+@router.post(
+    "/{desenho_id}/gravar-marcacoes",
+    summary="Grava as marcacoes (grifos/rabiscos) no PDF e salva em generated/",
+)
+def gravar_marcacoes_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRead:
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None or desenho.nome_arquivo_pdf is None:
+        raise HTTPException(404, "Desenho nao encontrado ou sem PDF associado.")
+
+    marcacoes = _marcacoes_do_desenho(db, desenho_id)
+    if not marcacoes:
+        raise HTTPException(400, "Desenhe ao menos uma marcacao antes de gravar.")
+
+    settings = get_settings()
+    try:
+        conteudo_entrada = storage.ler(f"{settings.uploads_prefix_pdfs}/{desenho.nome_arquivo_pdf}")
+    except StorageApiError as erro:
+        raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
+
+    # So reaplica o carimbo se ele ja tiver sido gravado explicitamente
+    # antes (nao basta existir um Layout salvo - salvar posicao e uma
+    # acao diferente de confirmar a gravacao, ver /gravar). Assim
+    # "Gravar marcacoes" nunca grava um carimbo que o usuario ainda nao
+    # confirmou.
+    conteudo_saida = conteudo_entrada
+    layout = db.query(Layout).filter(Layout.desenho_id == desenho_id).first()
+    if desenho.carimbado and layout is not None:
+        posicao = {
+            "pagina": layout.pagina,
+            "x": layout.x,
+            "y": layout.y,
+            "largura": layout.largura,
+            "altura": layout.altura,
+            "rotacao": layout.rotacao,
+            "alinhamento": layout.alinhamento,
+        }
+        conteudo_saida = gravar_carimbo(
+            conteudo_saida, template_padrao(), _valores_do_desenho(desenho), posicao
+        )
+
+    conteudo_saida = gravar_marcacoes(conteudo_saida, marcacoes)
+    storage.salvar(
+        f"{settings.generated_prefix}/{_nome_arquivo_gerado(desenho)}",
+        conteudo_saida,
+        content_type="application/pdf",
+    )
+
+    desenho.marcacoes_gravadas = True
+    desenho.marcacoes_gravadas_em = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(desenho)
+    return _para_leitura(desenho)
 
 
 def _nome_arquivo_agrupado(cor: str | None, extensao: str) -> str:

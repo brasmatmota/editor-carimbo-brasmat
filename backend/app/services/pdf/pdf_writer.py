@@ -12,11 +12,38 @@ Supabase Storage e o resultado tambem e salvo la (ver app/storage) -
 este modulo nao sabe nada sobre onde os arquivos moram.
 """
 from datetime import datetime
+from typing import TypedDict
 
 import fitz
 
 from app.stamp.layout import estimar_linhas
 from app.stamp.schema import TemplateCarimbo
+
+
+class PontoRelativo(TypedDict):
+    x: float
+    y: float
+
+
+class MarcacaoDesenho(TypedDict):
+    """Formato desacoplado do model ORM (Marcacao) - mesma convencao de
+    `posicao: dict` em gravar_carimbo: este modulo nao conhece SQLAlchemy,
+    so dicts/TypedDicts, para nao acoplar a camada de escrita de PDF ao
+    banco.
+    """
+
+    pagina: int
+    tipo: str  # "grifo" ou "rabisco"
+    pontos: list[PontoRelativo]
+    espessura: float
+
+
+# Grifo: reta cinza translucida, estilo marca-texto. Rabisco: traco
+# vermelho solido, estilo caneta de revisao (Acrobat/Paint).
+_ESTILO_MARCACAO: dict[str, tuple[tuple[float, float, float], float]] = {
+    "grifo": ((0.5, 0.5, 0.5), 0.4),
+    "rabisco": ((0.85, 0.1, 0.1), 1.0),
+}
 
 _MARGEM_INTERNA_PONTOS = 1.5
 _TAMANHO_FONTE_MINIMO = 4.0
@@ -31,6 +58,10 @@ _FATOR_ENCOLHER_FONTE = 0.92
 _TAMANHO_FONTE_RODAPE = 5.0
 _ESPACO_RODAPE_BORDA_PONTOS = 1.5
 _ALTURA_RODAPE_PONTOS = _TAMANHO_FONTE_RODAPE * _ESPACAMENTO_ENTRE_LINHAS
+# Margem de seguranca alem da largura do proprio rodape, pra nao colar
+# nem na borda tracejada nem no texto do ultimo campo quando desenhado
+# por dentro da caixa.
+_FOLGA_MINIMA_RODAPE_PONTOS = 2.0
 _MAX_TENTATIVAS_ENCAIXE = 60
 
 
@@ -38,7 +69,7 @@ def gravar_carimbo(
     conteudo_pdf_entrada: bytes,
     template: TemplateCarimbo,
     valores: dict[str, str],
-    posicao: dict[str, float],
+    posicao: dict[str, float | str],
 ) -> bytes:
     """Desenha o carimbo preenchido no PDF e retorna os bytes do resultado.
 
@@ -92,15 +123,74 @@ def gravar_carimbo(
         fracao_fonte = min(
             (campo.tamanho_fonte_relativo for campo in template.campos), default=_FRACAO_ALTURA_LINHA_PADRAO
         )
-        tamanho_fonte, retangulos_locais = _organizar_em_colunas(textos, caixa_largura, caixa_altura, fracao_fonte)
+        alinhamento = posicao.get("alinhamento") or "esquerda"
+        tamanho_fonte, retangulos_locais, espaco_esquerda, espaco_direita = _organizar_em_colunas(
+            textos, caixa_largura, caixa_altura, fracao_fonte, alinhamento
+        )
 
         for texto, retangulo_local in zip(textos, retangulos_locais):
             campo_rect = retangulo_local + (caixa_x0, caixa_y0, caixa_x0, caixa_y0)
             _desenhar_campo(shape, pagina, texto, campo_rect, tamanho_fonte, morph)
 
-        _desenhar_rodape_data_gravacao(shape, pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura, morph)
+        _desenhar_rodape_data_gravacao(
+            shape, pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura, morph,
+            alinhamento, espaco_esquerda, espaco_direita,
+        )
 
         shape.commit()
+        return documento.tobytes()
+    finally:
+        documento.close()
+
+
+def gravar_marcacoes(conteudo_pdf_entrada: bytes, marcacoes: list[MarcacaoDesenho]) -> bytes:
+    """Desenha grifos/rabiscos no PDF e retorna os bytes do resultado.
+
+    Assim como gravar_carimbo, nunca decide onde as marcacoes vao - so
+    desenha os pontos ja confirmados pelo usuario (ver
+    app/models/marcacao.py). Os pontos sao relativos (0.0-1.0) a pagina
+    de cada marcacao, mesma convencao da caixa do carimbo.
+    """
+    if not marcacoes:
+        return conteudo_pdf_entrada
+
+    documento = fitz.open(stream=conteudo_pdf_entrada, filetype="pdf")
+    try:
+        marcacoes_por_pagina: dict[int, list[MarcacaoDesenho]] = {}
+        for marcacao in marcacoes:
+            marcacoes_por_pagina.setdefault(marcacao["pagina"], []).append(marcacao)
+
+        for numero_pagina, itens in marcacoes_por_pagina.items():
+            if not (1 <= numero_pagina <= documento.page_count):
+                continue  # pagina removida do PDF original desde que a marcacao foi criada
+
+            pagina = documento[numero_pagina - 1]
+            largura_pagina, altura_pagina = pagina.rect.width, pagina.rect.height
+            shape = pagina.new_shape()
+
+            for marcacao in itens:
+                cor, opacidade = _ESTILO_MARCACAO[marcacao["tipo"]]
+                pontos_pagina = [
+                    fitz.Point(ponto["x"] * largura_pagina, ponto["y"] * altura_pagina)
+                    * pagina.derotation_matrix
+                    for ponto in marcacao["pontos"]
+                ]
+                shape.draw_polyline(pontos_pagina)
+                # closePath=False: shape.finish fecha o caminho por padrao,
+                # o que desenhava uma linha extra de volta ao ponto inicial
+                # (visivel principalmente no rabisco, com 3+ pontos - um
+                # "V" de 2 segmentos virava um triangulo fechado).
+                shape.finish(
+                    color=cor,
+                    width=marcacao["espessura"],
+                    stroke_opacity=opacidade,
+                    lineCap=1,
+                    lineJoin=1,
+                    closePath=False,
+                )
+
+            shape.commit()
+
         return documento.tobytes()
     finally:
         documento.close()
@@ -132,9 +222,25 @@ def _agrupar_em_colunas(quantidade_campos: int, linhas_por_coluna: int) -> list[
     ]
 
 
+def _offset_alinhamento(alinhamento: str, caixa_largura: float, largura_usada: float) -> float:
+    """Deslocamento horizontal do bloco de colunas dentro da caixa,
+    conforme o alinhamento escolhido pelo usuario (igual Word: esquerda/
+    centro/direita) - "esquerda" nao desloca nada (comportamento
+    historico, bloco cola na parede esquerda); "direita" desloca o bloco
+    inteiro pra colar na parede direita; "centro" divide o espaco sobrando
+    igualmente dos dois lados.
+    """
+    espaco_sobrando = max(0.0, caixa_largura - largura_usada)
+    if alinhamento == "direita":
+        return espaco_sobrando
+    if alinhamento == "centro":
+        return espaco_sobrando / 2
+    return 0.0
+
+
 def _organizar_em_colunas(
-    textos: list[str], caixa_largura: float, caixa_altura: float, fracao_fonte: float
-) -> tuple[float, list["fitz.Rect"]]:
+    textos: list[str], caixa_largura: float, caixa_altura: float, fracao_fonte: float, alinhamento: str
+) -> tuple[float, list["fitz.Rect"], float, float]:
     """Decide o tamanho de fonte (uniforme, pra manter a cara de carimbo)
     e a posicao de cada campo, preenchendo colunas de cima pra baixo e
     abrindo uma nova coluna a direita quando a altura da caixa acaba -
@@ -144,6 +250,11 @@ def _organizar_em_colunas(
     esticar as linhas pra preencher a caixa toda - se sobrar altura, ela
     fica em branco embaixo, ancorada no canto superior esquerdo, em vez
     de virar espaco extra entre as linhas.
+
+    Retorna tambem quanto espaco em branco sobrou a esquerda/direita do
+    bloco de colunas (apos aplicar o alinhamento) - usado por
+    `_desenhar_rodape_data_gravacao` pra decidir se cabe por dentro da
+    caixa.
     """
     tamanho_fonte = max(
         caixa_altura / max(1, estimar_linhas(len(textos), caixa_largura, caixa_altura)) * fracao_fonte,
@@ -168,15 +279,20 @@ def _organizar_em_colunas(
             break
         tamanho_fonte = max(tamanho_fonte * _FATOR_ENCOLHER_FONTE, _TAMANHO_FONTE_MINIMO)
 
+    largura_usada = sum(larguras_colunas)
+    offset_x = _offset_alinhamento(alinhamento, caixa_largura, largura_usada)
+
     retangulos: list["fitz.Rect | None"] = [None] * len(textos)
-    x = 0.0
+    x = offset_x
     for coluna, largura_coluna in zip(colunas_de_indices, larguras_colunas):
         for linha, indice in enumerate(coluna):
             y = linha * altura_linha
             retangulos[indice] = fitz.Rect(x, y, x + largura_coluna, y + altura_linha)
         x += largura_coluna
 
-    return tamanho_fonte, retangulos
+    espaco_esquerda = offset_x
+    espaco_direita = max(0.0, caixa_largura - offset_x - largura_usada)
+    return tamanho_fonte, retangulos, espaco_esquerda, espaco_direita
 
 
 def _desenhar_campo(
@@ -238,6 +354,17 @@ def _desenhar_campo(
     )
 
 
+def _lado_rodape(alinhamento: str) -> str:
+    """A legenda sempre fica na parede OPOSTA ao alinhamento do conteudo
+    - e ali que normalmente sobra espaco em branco pra ela ocupar (ver
+    _desenhar_rodape_data_gravacao). "centro" nao tem um lado obviamente
+    "oposto" (o espaco sobra dos dois lados igualmente) - a direita fica
+    como padrao razoavel, igual o comportamento historico (antes de
+    existir alinhamento) sempre desenhava a legenda a direita.
+    """
+    return "esquerda" if alinhamento == "direita" else "direita"
+
+
 def _desenhar_rodape_data_gravacao(
     shape: "fitz.Shape",
     pagina: "fitz.Page",
@@ -246,24 +373,48 @@ def _desenhar_rodape_data_gravacao(
     caixa_largura: float,
     caixa_altura: float,
     morph: "tuple[fitz.Point, fitz.Matrix] | None",
+    alinhamento: str,
+    espaco_esquerda: float,
+    espaco_direita: float,
 ) -> None:
-    """Legenda minuscula na parede direita da caixa (fora da borda
-    tracejada), texto vertical de baixo para cima (equivalente ao
-    "Girar Texto para Cima" do Excel), com a data/hora em que o
-    carimbo foi gravado - fica visivel na impressao para auditoria de
-    quando o desenho foi alterado pela ultima vez, sem entrar na
-    contagem de campos/layout do carimbo em si (tamanho fixo, nao
-    escala com a caixa).
+    """Legenda minuscula com a data/hora em que o carimbo foi gravado,
+    texto vertical de baixo para cima (equivalente ao "Girar Texto para
+    Cima" do Excel) - fica visivel na impressao para auditoria de quando
+    o desenho foi alterado pela ultima vez, sem entrar na contagem de
+    campos/layout do carimbo em si (tamanho fixo, nao escala com a
+    caixa).
+
+    Desenhada por DENTRO da borda tracejada, na parede oposta ao
+    alinhamento do conteudo (ver _lado_rodape) - normalmente e ali que
+    sobra espaco em branco (ver captura de tela que motivou isso: caixas
+    largas com poucos campos deixavam metade da caixa vazia). Só cai pra
+    fora da caixa (comportamento antigo, a direita) se nem por dentro
+    nem por fora daquele lado houver espaco - o que so acontece se os
+    campos ocuparem a caixa quase inteira.
     """
     agora = datetime.now().strftime("%d/%m/%Y %H:%M")
     texto = f"Impresso em {agora}"
 
-    rect_visual = fitz.Rect(
-        caixa_x0 + caixa_largura + _ESPACO_RODAPE_BORDA_PONTOS,
-        caixa_y0,
-        caixa_x0 + caixa_largura + _ESPACO_RODAPE_BORDA_PONTOS + _ALTURA_RODAPE_PONTOS,
-        caixa_y0 + caixa_altura,
-    )
+    lado = _lado_rodape(alinhamento)
+    espaco_disponivel = espaco_esquerda if lado == "esquerda" else espaco_direita
+    espaco_necessario = _ALTURA_RODAPE_PONTOS + _FOLGA_MINIMA_RODAPE_PONTOS
+
+    if espaco_disponivel >= espaco_necessario:
+        # Cabe por dentro da caixa, colada na parede correspondente.
+        x0 = (
+            caixa_x0 + _ESPACO_RODAPE_BORDA_PONTOS
+            if lado == "esquerda"
+            else caixa_x0 + caixa_largura - _ALTURA_RODAPE_PONTOS - _ESPACO_RODAPE_BORDA_PONTOS
+        )
+    else:
+        # Sem espaco por dentro: cai pra fora da caixa, do mesmo lado.
+        x0 = (
+            caixa_x0 - _ESPACO_RODAPE_BORDA_PONTOS - _ALTURA_RODAPE_PONTOS
+            if lado == "esquerda"
+            else caixa_x0 + caixa_largura + _ESPACO_RODAPE_BORDA_PONTOS
+        )
+
+    rect_visual = fitz.Rect(x0, caixa_y0, x0 + _ALTURA_RODAPE_PONTOS, caixa_y0 + caixa_altura)
     rect_pagina = rect_visual * pagina.derotation_matrix
 
     shape.insert_textbox(

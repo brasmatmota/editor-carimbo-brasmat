@@ -29,7 +29,7 @@ editor-carimbo/
 | `stamp/` | **Domínio do carimbo**: estrutura de campos, template, escalonamento. |
 | `services/excel/` | Leitura e validação da planilha Excel (recebe/retorna bytes). |
 | `services/matching/` | Associação automática Excel ↔ PDF (por nome de arquivo, não path). |
-| `services/pdf/` | Leitura (preview) e escrita (gravação do carimbo) em PDFs (bytes in/out). |
+| `services/pdf/` | Leitura (preview) e escrita (gravação do carimbo e das marcações) em PDFs (bytes in/out). |
 | `services/vision/` | Sugestão de posição via OpenCV — nunca escreve no PDF. |
 
 **Por que essa separação:** cada camada tem um único motivo para mudar.
@@ -76,6 +76,22 @@ na prática, não só em teoria.
    com bytes (nunca `Path`/disco) - só `app/storage/supabase_storage.py`
    sabe onde os arquivos realmente moram. Trocar de provedor de storage
    no futuro exige mudar so esse arquivo.
+6. **Marcações (grifo/rabisco) são dado vetorial, não pixel gravado**
+   (adicionado em 2026-08-03): `models/marcacao.py` guarda pontos
+   relativos (0.0-1.0) + tipo + espessura por marcação - um-para-muitos
+   por desenho, ao contrário do `Layout` (um por desenho). Isso é o que
+   permite editar/apagar uma marcação depois de criada, em vez de já
+   nascer "queimada" no PDF. Cada marcação é salva na API assim que o
+   traço é concluído (sem botão de salvar intermediário); o PDF final só
+   é regravado quando o usuário aciona `POST /gravar-marcacoes`, ação
+   **separada** de `POST /gravar` (o carimbo) - ambas regeneram o PDF de
+   saída a partir do original, aplicando carimbo (se já gravado) e
+   marcações (se existirem) juntos, então uma nunca apaga o resultado da
+   outra. Espessura é guardada em pontos PDF (unidade física, não escala
+   com o tamanho da página, ao contrário de x/y/largura/altura) - o
+   frontend converte de pixels de tela pra pontos só na hora de
+   salvar/exibir (`ViewerPage.tsx`), usando a escala de renderização do
+   PDF.js como fator de conversão.
 
 ## Como rodar localmente
 
@@ -108,3 +124,8 @@ Frontend em `http://localhost:5173`.
 - [ ] Etapa 7 — Geração final (PDFs + ZIP)
 - [ ] Etapa 8 — IA de sugestão de posição (OpenCV) — **por último**, conforme definido
 - [ ] Etapa 9 — Aprendizado de layout por desenho semelhante
+- [x] Etapa 10 — Marcações manuais: grifar (reta) e rabiscar (traço
+  livre), espessura ajustável, editáveis/apagáveis a qualquer momento,
+  gravação separada da do carimbo (`model Marcacao`, ver decisão técnica
+  6 acima). Não fazia parte do briefing original - adicionada a pedido do
+  usuário em 2026-08-03.

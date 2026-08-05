@@ -8,7 +8,7 @@ de versoes; salvar de novo substitui o anterior).
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey
+from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -29,6 +29,13 @@ class Layout(Base):
     # Independente de x/y/largura/altura, que continuam descrevendo a
     # caixa "antes" de girar.
     rotacao: Mapped[float] = mapped_column(default=0.0)
+    # Alinhamento horizontal do CONTEUDO do carimbo dentro da caixa
+    # ("esquerda" | "centro" | "direita", igual Word) - independente da
+    # posicao/tamanho da caixa em si. "esquerda" e o padrao porque era o
+    # comportamento antes desse campo existir (bloco de campos colado na
+    # parede esquerda) - manter esse default preserva a aparencia dos
+    # carimbos ja gravados antes dessa funcionalidade.
+    alinhamento: Mapped[str] = mapped_column(String, default="esquerda")
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),

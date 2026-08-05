@@ -21,4 +21,6 @@ class DesenhoRead(BaseModel):
     carimbado_em: datetime | None
     impresso: bool
     impresso_em: datetime | None
+    marcacoes_gravadas: bool
+    marcacoes_gravadas_em: datetime | None
     cor_impressao: str | None = None
