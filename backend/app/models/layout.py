@@ -36,6 +36,12 @@ class Layout(Base):
     # parede esquerda) - manter esse default preserva a aparencia dos
     # carimbos ja gravados antes dessa funcionalidade.
     alinhamento: Mapped[str] = mapped_column(String, default="esquerda")
+    # Se True, pinta o interior da caixa de branco solido antes de
+    # escrever os campos, cobrindo o que estiver do desenho original ali
+    # embaixo - util pra reaproveitar uma area com informacao irrelevante
+    # (ex: uma legenda antiga). False (padrao) mantem o comportamento
+    # historico: caixa transparente, so a borda tracejada e desenhada.
+    fundo_branco: Mapped[bool] = mapped_column(default=False)
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),

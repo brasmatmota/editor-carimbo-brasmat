@@ -92,6 +92,21 @@ na prática, não só em teoria.
    frontend converte de pixels de tela pra pontos só na hora de
    salvar/exibir (`ViewerPage.tsx`), usando a escala de renderização do
    PDF.js como fator de conversão.
+7. **Sugestão de posição não distingue tipo de conteúdo, só "tem tinta"
+   ou "não tem"** (Etapa 8, adicionado em 2026-08-07): `services/vision`
+   classifica cada pixel da página (renderizada em baixa resolução) como
+   ocupado ou livre e busca o maior retângulo 100% livre via o algoritmo
+   clássico do maior retângulo numa matriz binária - deliberadamente não
+   tenta reconhecer "isso é uma cota" vs "isso é uma tabela", porque
+   classificar conteúdo é frágil e desnecessário pro problema real.
+   Prioridade invertida em relação à ordem do briefing: antes de rodar a
+   visão computacional, o endpoint (`GET /sugestao-posicao`) procura se
+   outro desenho com o mesmo `codigo_interno` já tem um layout salvo
+   manualmente e reaproveita esse ajuste - só cai pra visão se não achar
+   nenhum (ver Etapa 9 no roadmap). A sugestão só preenche o ponto de
+   partida da caixa editável a primeira vez que o desenho é aberto
+   (nunca sobrescreve um ajuste já salvo) - o usuário sempre pode
+   mover/redimensionar ou ignorar, igual qualquer posição manual.
 
 ## Como rodar localmente
 
@@ -121,9 +136,27 @@ Frontend em `http://localhost:5173`.
 - [x] Etapa 4 — Visualizador de PDF (PDF.js)
 - [x] Etapa 5 — Caixa verde editável (mover/redimensionar) + model Layout
 - [x] Etapa 6 — Gravação do carimbo (PyMuPDF)
-- [ ] Etapa 7 — Geração final (PDFs + ZIP)
-- [ ] Etapa 8 — IA de sugestão de posição (OpenCV) — **por último**, conforme definido
-- [ ] Etapa 9 — Aprendizado de layout por desenho semelhante
+- [x] Etapa 7 — Geração final: ZIP, impressão agrupada e envio por e-mail
+  por cor (PCP), fila "aguardando impressão"/"impressos" com conclusão
+  explícita (`services/producao/agrupamento.py`, `.../email_sender.py`,
+  `.../cor_impressao.py`) - checkbox estava desatualizado, a etapa já
+  estava pronta e em uso antes desta sessão
+- [x] Etapa 8 — IA de sugestão de posição: `services/vision/stamp_position_suggester.py`
+  acha a maior área 100% livre de tinta na página (algoritmo do maior
+  retângulo numa matriz binária, via OpenCV + histograma) - só sugere,
+  nunca escreve no PDF (decisão técnica 2). Incorpora também parte da
+  Etapa 9: antes de rodar a visão, checa se outro desenho com o mesmo
+  `codigo_interno` já tem um layout salvo manualmente e reaproveita esse
+  ajuste primeiro - só cai pra visão computacional se não achar nenhum.
+  Endpoint `GET /desenhos/{id}/sugestao-posicao`, chamado pelo frontend
+  só quando o desenho ainda não tem layout salvo (nunca sobrescreve um
+  ajuste existente).
+- [x] Etapa 9 — Aprendizado de layout por desenho semelhante: a parte de
+  "reaproveitar ajuste manual de um desenho igual" foi implementada
+  junto da Etapa 8 (ver acima) - "semelhante" aqui significa mesmo
+  `codigo_interno` (mesma peça/desenho reutilizada em pedidos
+  diferentes, padrão real já visto nos dados do cliente), não
+  similaridade visual entre desenhos diferentes.
 - [x] Etapa 10 — Marcações manuais: grifar (reta) e rabiscar (traço
   livre), espessura ajustável, editáveis/apagáveis a qualquer momento,
   gravação separada da do carimbo (`model Marcacao`, ver decisão técnica

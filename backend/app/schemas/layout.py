@@ -14,6 +14,7 @@ class LayoutEntrada(BaseModel):
     altura: float = Field(..., gt=0.0, le=1.0)
     rotacao: float = 0.0
     alinhamento: Literal["esquerda", "centro", "direita"] = "esquerda"
+    fundo_branco: bool = False
 
 
 class LayoutRead(LayoutEntrada):
@@ -21,3 +22,12 @@ class LayoutRead(LayoutEntrada):
 
     id: int
     desenho_id: int
+
+
+class SugestaoPosicao(LayoutEntrada):
+    """Sugestao de posicao inicial pro carimbo (GET /sugestao-posicao) -
+    mesmos campos de LayoutEntrada (nunca e persistida, so preenche o
+    ponto de partida da caixa editavel) mais a origem da sugestao, pra
+    interface explicar pro usuario de onde ela veio."""
+
+    origem: Literal["parecido", "visao"]

@@ -113,11 +113,22 @@ def gravar_carimbo(
         # sentido anti-horario, por isso o sinal invertido aqui.
         morph = (pivo, fitz.Matrix(-angulo_usuario)) if angulo_usuario else None
 
+        # fundo_branco: pinta o interior da caixa antes de escrever os
+        # campos, cobrindo o que tiver do desenho original ali embaixo -
+        # por padrao a caixa e transparente (so a borda e desenhada).
+        fundo_branco = bool(posicao.get("fundo_branco"))
         shape.draw_rect(
             fitz.Rect(caixa_x0, caixa_y0, caixa_x0 + caixa_largura, caixa_y0 + caixa_altura)
             * pagina.derotation_matrix
         )
-        shape.finish(color=(0, 0, 0), width=1, dashes=_BORDA_TRACEJADA, morph=morph)
+        shape.finish(
+            color=(0, 0, 0),
+            width=1,
+            dashes=_BORDA_TRACEJADA,
+            fill=(1, 1, 1) if fundo_branco else None,
+            fill_opacity=1,
+            morph=morph,
+        )
 
         textos = [_texto_do_campo(campo, valores) for campo in template.campos]
         fracao_fonte = min(

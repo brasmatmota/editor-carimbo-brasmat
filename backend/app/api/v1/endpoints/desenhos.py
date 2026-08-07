@@ -21,7 +21,7 @@ from app.models.layout import Layout
 from app.models.marcacao import Marcacao
 from app.schemas.desenho import DesenhoRead
 from app.schemas.email import EnviarEmailEntrada
-from app.schemas.layout import LayoutEntrada, LayoutRead
+from app.schemas.layout import LayoutEntrada, LayoutRead, SugestaoPosicao
 from app.schemas.marcacao import MarcacaoEntrada, MarcacaoRead
 from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
 from app.services.matching.drawing_matcher import associar
@@ -29,6 +29,7 @@ from app.services.pdf.pdf_writer import MarcacaoDesenho, gravar_carimbo, gravar_
 from app.services.producao.agrupamento import mesclar_pdfs, montar_zip
 from app.services.producao.cor_impressao import calcular_cor_impressao
 from app.services.producao.email_sender import EmailNaoConfiguradoError, enviar_email_com_anexo
+from app.services.vision.stamp_position_suggester import sugerir_posicao
 from app.stamp.schema import template_padrao
 from app.storage import supabase_storage as storage
 
@@ -149,10 +150,77 @@ def salvar_layout(
     layout.altura = entrada.altura
     layout.rotacao = entrada.rotacao
     layout.alinhamento = entrada.alinhamento
+    layout.fundo_branco = entrada.fundo_branco
 
     db.commit()
     db.refresh(layout)
     return layout
+
+
+@router.get(
+    "/{desenho_id}/sugestao-posicao",
+    summary="Sugere uma posicao inicial pro carimbo - nunca grava nada, so devolve uma sugestao",
+)
+def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> SugestaoPosicao | None:
+    """So chamada pelo frontend quando o desenho AINDA NAO tem layout
+    salvo (ver ViewerPage.tsx) - nunca sobrescreve um ajuste manual ja
+    feito. Prioridade:
+
+    1. Reaproveita o layout de outro desenho com o MESMO codigo_interno -
+       a mesma peca/desenho, reutilizada num pedido diferente (padrao ja
+       visto nos dados reais: o mesmo PDF aparece em varios pedidos). Se
+       o usuario ja ajustou manualmente uma vez, todo desenho igual
+       nasce com esse ajuste.
+    2. Sem nenhum igual ainda ajustado, tenta achar a maior area livre
+       de tinta na primeira pagina via visao computacional
+       (services/vision) - IA que so sugere, nunca escreve no PDF.
+    3. Se nada servir (desenho sem PDF, area livre pequena demais),
+       devolve None - o frontend cai no padrao de sempre.
+    """
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None or desenho.nome_arquivo_pdf is None:
+        raise HTTPException(404, "Desenho nao encontrado ou sem PDF associado.")
+
+    layout_parecido = (
+        db.query(Layout)
+        .join(Desenho, Layout.desenho_id == Desenho.id)
+        .filter(Desenho.codigo_interno == desenho.codigo_interno, Desenho.id != desenho_id)
+        .order_by(Layout.atualizado_em.desc())
+        .first()
+    )
+    if layout_parecido is not None:
+        return SugestaoPosicao(
+            origem="parecido",
+            pagina=layout_parecido.pagina,
+            x=layout_parecido.x,
+            y=layout_parecido.y,
+            largura=layout_parecido.largura,
+            altura=layout_parecido.altura,
+            rotacao=layout_parecido.rotacao,
+            alinhamento=layout_parecido.alinhamento,
+            fundo_branco=layout_parecido.fundo_branco,
+        )
+
+    try:
+        conteudo = storage.ler(f"{get_settings().uploads_prefix_pdfs}/{desenho.nome_arquivo_pdf}")
+    except StorageApiError:
+        return None
+
+    regiao = sugerir_posicao(conteudo, numero_pagina=1)
+    if regiao is None:
+        return None
+
+    return SugestaoPosicao(
+        origem="visao",
+        pagina=1,
+        x=regiao.x,
+        y=regiao.y,
+        largura=regiao.largura,
+        altura=regiao.altura,
+        rotacao=0.0,
+        alinhamento="esquerda",
+        fundo_branco=False,
+    )
 
 
 # O desenho deve mostrar a entrega com alguns dias de antecipacao (prazo
@@ -311,6 +379,7 @@ def previsualizar_carimbo(
         "altura": entrada.altura,
         "rotacao": entrada.rotacao,
         "alinhamento": entrada.alinhamento,
+        "fundo_branco": entrada.fundo_branco,
     }
     conteudo_previa = gravar_carimbo(
         conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
@@ -342,6 +411,7 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
         "altura": layout.altura,
         "rotacao": layout.rotacao,
         "alinhamento": layout.alinhamento,
+        "fundo_branco": layout.fundo_branco,
     }
 
     # Regrava sempre a partir do PDF original (nunca do ultimo gerado) e
@@ -478,6 +548,7 @@ def gravar_marcacoes_desenho(desenho_id: int, db: Session = Depends(get_db)) -> 
             "altura": layout.altura,
             "rotacao": layout.rotacao,
             "alinhamento": layout.alinhamento,
+            "fundo_branco": layout.fundo_branco,
         }
         conteudo_saida = gravar_carimbo(
             conteudo_saida, template_padrao(), _valores_do_desenho(desenho), posicao
