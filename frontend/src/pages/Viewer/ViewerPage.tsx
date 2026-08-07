@@ -8,7 +8,7 @@ import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
 import { calcularLayoutCarimbo, camposDoDesenho } from "@/services/stamp/layoutPreview";
-import type { Alinhamento, Desenho, Layout, Marcacao, TipoMarcacao } from "@/types";
+import type { Alinhamento, Desenho, Layout, Marcacao, SugestaoPosicao, TipoMarcacao } from "@/types";
 
 // Espessura padrao (px de tela) para o proximo grifo/rabisco desenhado -
 // grifo comeca mais grosso (marca-texto), rabisco mais fino (caneta).
@@ -59,6 +59,20 @@ export function ViewerPage() {
   // e um primitivo generico de geometria (posicao/tamanho/rotacao), nao
   // sabe nada sobre "alinhar texto". Persistido junto no mesmo Layout.
   const [alinhamento, setAlinhamento] = useState<Alinhamento>(ALINHAMENTO_PADRAO);
+  // Se true, a caixa e gravada com fundo branco solido (cobre o desenho
+  // original ali embaixo) em vez de transparente - mesma logica de
+  // separacao de `caixa` que o alinhamento.
+  const [fundoBranco, setFundoBranco] = useState(false);
+  // Guarda o ponto de partida da caixa quando ele veio de uma sugestao
+  // automatica (ver useEffect de carregar layout mais abaixo) - "Cancelar"
+  // deve voltar pra essa sugestao, nao pro canto padrao fixo, senao
+  // "cancelar" perderia a sugestao em vez de so descartar o ajuste manual.
+  const [sugestaoInicial, setSugestaoInicial] = useState<{
+    caixa: CaixaRelativa;
+    alinhamento: Alinhamento;
+    fundoBranco: boolean;
+  } | null>(null);
+  const [mensagemSugestao, setMensagemSugestao] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
   const [mensagemSalvar, setMensagemSalvar] = useState<string | null>(null);
 
@@ -108,6 +122,9 @@ export function ViewerPage() {
     setMensagemMarcacao(null);
     setCaixa(CAIXA_PADRAO);
     setAlinhamento(ALINHAMENTO_PADRAO);
+    setFundoBranco(false);
+    setSugestaoInicial(null);
+    setMensagemSugestao(null);
 
     apiGet<Desenho[]>("/desenhos")
       .then((lista) => {
@@ -144,7 +161,43 @@ export function ViewerPage() {
             rotacao: layout.rotacao,
           });
           setAlinhamento(layout.alinhamento);
+          setFundoBranco(layout.fundo_branco);
+          return;
         }
+
+        // Sem layout salvo ainda: busca uma sugestao inicial (reaproveita
+        // de um desenho igual ja ajustado, ou acha a maior area livre via
+        // visao computacional) em vez de a caixa sempre nascer no mesmo
+        // canto padrao - so preenche o ponto de partida, nunca salva
+        // nada sozinha.
+        apiGet<SugestaoPosicao | null>(`/desenhos/${id}/sugestao-posicao`)
+          .then((sugestao) => {
+            if (!sugestao) return;
+            const caixaSugerida: CaixaRelativa = {
+              x: sugestao.x,
+              y: sugestao.y,
+              largura: sugestao.largura,
+              altura: sugestao.altura,
+              rotacao: sugestao.rotacao,
+            };
+            setCaixa(caixaSugerida);
+            setAlinhamento(sugestao.alinhamento);
+            setFundoBranco(sugestao.fundo_branco);
+            setSugestaoInicial({
+              caixa: caixaSugerida,
+              alinhamento: sugestao.alinhamento,
+              fundoBranco: sugestao.fundo_branco,
+            });
+            setMensagemSugestao(
+              sugestao.origem === "parecido"
+                ? "Posição sugerida com base num desenho igual já ajustado."
+                : "Posição sugerida automaticamente (maior área livre do desenho)."
+            );
+          })
+          .catch(() => {
+            // Sem sugestao disponivel (backend indisponivel, PDF ausente,
+            // desenho sem area livre suficiente): fica no padrao mesmo.
+          });
       })
       .catch(() => {
         // Sem layout salvo ainda ou backend indisponivel: fica no padrao.
@@ -266,8 +319,10 @@ export function ViewerPage() {
         pagina: paginaAtual,
         ...caixa,
         alinhamento,
+        fundo_branco: fundoBranco,
       });
       setLayoutSalvo(layout);
+      setMensagemSugestao(null);
       setMensagemSalvar("Posição salva.");
     } catch (erro) {
       setMensagemSalvar(erro instanceof ApiError ? erro.message : "Falha ao salvar a posição.");
@@ -277,8 +332,22 @@ export function ViewerPage() {
   }
 
   function cancelarEdicao() {
-    setCaixa(layoutSalvo ? { ...layoutSalvo } : CAIXA_PADRAO);
-    setAlinhamento(layoutSalvo ? layoutSalvo.alinhamento : ALINHAMENTO_PADRAO);
+    // Volta pro layout salvo se existir; senao, pra sugestao automatica
+    // que preencheu a caixa ao abrir (se houve uma); senao, pro padrao
+    // fixo. "Cancelar" descarta so o ajuste manual, nunca a sugestao.
+    if (layoutSalvo) {
+      setCaixa({ ...layoutSalvo });
+      setAlinhamento(layoutSalvo.alinhamento);
+      setFundoBranco(layoutSalvo.fundo_branco);
+    } else if (sugestaoInicial) {
+      setCaixa(sugestaoInicial.caixa);
+      setAlinhamento(sugestaoInicial.alinhamento);
+      setFundoBranco(sugestaoInicial.fundoBranco);
+    } else {
+      setCaixa(CAIXA_PADRAO);
+      setAlinhamento(ALINHAMENTO_PADRAO);
+      setFundoBranco(false);
+    }
     setMensagemSalvar(null);
   }
 
@@ -422,8 +491,10 @@ export function ViewerPage() {
         pagina: paginaAtual,
         ...caixa,
         alinhamento,
+        fundo_branco: fundoBranco,
       });
       setLayoutSalvo(layout);
+      setMensagemSugestao(null);
 
       const atualizado = await apiPost<Desenho>(`/desenhos/${id}/gravar`);
       setDesenho(atualizado);
@@ -476,6 +547,10 @@ export function ViewerPage() {
             Próxima →
           </button>
         </div>
+      )}
+
+      {mostrarCaixa && mensagemSugestao && (
+        <p style={{ fontSize: 13, color: "#1d4ed8", marginBottom: 12 }}>💡 {mensagemSugestao}</p>
       )}
 
       {mostrarFerramentasMarcacao && (
@@ -563,6 +638,9 @@ export function ViewerPage() {
               overflow: "hidden",
               pointerEvents: "none",
               transform: `rotate(${caixa.rotacao}deg)`,
+              // So um indicativo visual (o PDF final e que manda) - mostra
+              // que o fundo vai cobrir o que tiver do desenho ali embaixo.
+              backgroundColor: fundoBranco ? "#fff" : undefined,
             }}
           >
             {layoutPrevia.campos.map((campo, indice) => (
@@ -602,6 +680,13 @@ export function ViewerPage() {
           </BotaoAtivo>
           <BotaoAtivo ativo={alinhamento === "direita"} onClick={() => setAlinhamento("direita")}>
             Alinhar à direita
+          </BotaoAtivo>
+          <span style={{ fontSize: 13, color: "#6b7280", marginLeft: 8 }}>Fundo:</span>
+          <BotaoAtivo ativo={!fundoBranco} onClick={() => setFundoBranco(false)}>
+            Transparente
+          </BotaoAtivo>
+          <BotaoAtivo ativo={fundoBranco} onClick={() => setFundoBranco(true)}>
+            Branco
           </BotaoAtivo>
         </div>
       )}

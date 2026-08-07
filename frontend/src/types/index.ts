@@ -69,6 +69,26 @@ export interface Layout {
   rotacao: number;
   /** Alinhamento horizontal do conteudo do carimbo dentro da caixa. */
   alinhamento: Alinhamento;
+  /** Se true, pinta o interior da caixa de branco solido (cobre o
+   * desenho original ali embaixo) antes de escrever os campos. */
+  fundo_branco: boolean;
+}
+
+/** Espelha SugestaoPosicao (backend/app/schemas/layout.py) - devolvida
+ * por GET /desenhos/{id}/sugestao-posicao quando o desenho ainda nao
+ * tem layout salvo. Nunca e persistida sozinha. */
+export interface SugestaoPosicao {
+  pagina: number;
+  x: number;
+  y: number;
+  largura: number;
+  altura: number;
+  rotacao: number;
+  alinhamento: Alinhamento;
+  fundo_branco: boolean;
+  /** "parecido" = reaproveitado de outro desenho com o mesmo codigo;
+   * "visao" = maior area livre encontrada via visao computacional. */
+  origem: "parecido" | "visao";
 }
 
 export interface PontoRelativo {
