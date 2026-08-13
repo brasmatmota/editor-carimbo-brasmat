@@ -16,7 +16,6 @@ from typing import TypedDict
 
 import fitz
 
-from app.stamp.layout import estimar_linhas
 from app.stamp.schema import TemplateCarimbo
 
 
@@ -45,16 +44,29 @@ _ESTILO_MARCACAO: dict[str, tuple[tuple[float, float, float], float]] = {
     "rabisco": ((0.85, 0.1, 0.1), 1.0),
 }
 
+# Alinhamento do CONTEUDO do carimbo (Layout.alinhamento) -> alinhamento
+# de texto do PyMuPDF DENTRO de cada celula. Sozinho isso nao bastaria
+# (cada celula de coluna tem a largura do campo MAIS LARGO daquela
+# coluna - sem isso, campos curtos ficariam alinhados a esquerda dentro
+# da propria celula mesmo com "direita" selecionado); combinado com
+# `_offset_alinhamento` (que desloca o bloco de colunas inteiro contra a
+# parede da caixa), os dois juntos fazem cada LINHA alinhar de verdade
+# contra a parede - igual paragrafo do Word - em vez de so mover o bloco
+# como se fosse uma unidade rigida.
+_ALINHAMENTO_TEXTO: dict[str, int] = {
+    "esquerda": fitz.TEXT_ALIGN_LEFT,
+    "centro": fitz.TEXT_ALIGN_CENTER,
+    "direita": fitz.TEXT_ALIGN_RIGHT,
+}
+
 _MARGEM_INTERNA_PONTOS = 1.5
 _TAMANHO_FONTE_MINIMO = 4.0
 _BORDA_TRACEJADA = "[3 3] 0"
-_FRACAO_ALTURA_LINHA_PADRAO = 0.6
 # insert_textbox precisa de ~1.67x o tamanho da fonte de altura pra
 # caber uma linha (medido empiricamente com fitz - bem mais que o
 # "espacamento simples" ingenuo de 1.2x) - 1.75x da uma folga pequena
 # de seguranca em cima disso.
 _ESPACAMENTO_ENTRE_LINHAS = 1.75
-_FATOR_ENCOLHER_FONTE = 0.92
 _TAMANHO_FONTE_RODAPE = 5.0
 _ESPACO_RODAPE_BORDA_PONTOS = 1.5
 _ALTURA_RODAPE_PONTOS = _TAMANHO_FONTE_RODAPE * _ESPACAMENTO_ENTRE_LINHAS
@@ -62,6 +74,9 @@ _ALTURA_RODAPE_PONTOS = _TAMANHO_FONTE_RODAPE * _ESPACAMENTO_ENTRE_LINHAS
 # nem na borda tracejada nem no texto do ultimo campo quando desenhado
 # por dentro da caixa.
 _FOLGA_MINIMA_RODAPE_PONTOS = 2.0
+# Bisseccoes da busca binaria de tamanho de fonte em _organizar_em_colunas
+# - 60 e bem mais que o necessario pra precisao imperceptivel ao olho,
+# mas o custo por iteracao e minimo (so aritmetica).
 _MAX_TENTATIVAS_ENCAIXE = 60
 
 
@@ -131,17 +146,15 @@ def gravar_carimbo(
         )
 
         textos = [_texto_do_campo(campo, valores) for campo in template.campos]
-        fracao_fonte = min(
-            (campo.tamanho_fonte_relativo for campo in template.campos), default=_FRACAO_ALTURA_LINHA_PADRAO
-        )
         alinhamento = posicao.get("alinhamento") or "esquerda"
         tamanho_fonte, retangulos_locais, espaco_esquerda, espaco_direita = _organizar_em_colunas(
-            textos, caixa_largura, caixa_altura, fracao_fonte, alinhamento
+            textos, caixa_largura, caixa_altura, alinhamento
         )
+        alinhamento_texto = _ALINHAMENTO_TEXTO.get(alinhamento, fitz.TEXT_ALIGN_LEFT)
 
         for texto, retangulo_local in zip(textos, retangulos_locais):
             campo_rect = retangulo_local + (caixa_x0, caixa_y0, caixa_x0, caixa_y0)
-            _desenhar_campo(shape, pagina, texto, campo_rect, tamanho_fonte, morph)
+            _desenhar_campo(shape, pagina, texto, campo_rect, tamanho_fonte, morph, alinhamento_texto)
 
         _desenhar_rodape_data_gravacao(
             shape, pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura, morph,
@@ -249,47 +262,69 @@ def _offset_alinhamento(alinhamento: str, caixa_largura: float, largura_usada: f
     return 0.0
 
 
+def _testar_encaixe(
+    textos: list[str], caixa_largura: float, caixa_altura: float, tamanho_fonte: float
+) -> tuple[list[list[int]], list[float], bool]:
+    """Para um tamanho de fonte candidato: quantas linhas cabem por
+    coluna (altura), como os campos se agrupam em colunas dado isso, a
+    largura que cada coluna precisa (a do campo mais largo dela) - e se
+    a soma das colunas cabe na largura da caixa. Usado por
+    `_organizar_em_colunas` pra buscar o maior tamanho que ainda cabe.
+    """
+    altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
+    linhas_por_coluna = max(1, int(caixa_altura // altura_linha))
+    colunas = _agrupar_em_colunas(len(textos), linhas_por_coluna)
+    larguras = [
+        max(_largura_necessaria(textos[indice], tamanho_fonte) for indice in coluna) for coluna in colunas
+    ]
+    return colunas, larguras, sum(larguras) <= caixa_largura
+
+
 def _organizar_em_colunas(
-    textos: list[str], caixa_largura: float, caixa_altura: float, fracao_fonte: float, alinhamento: str
+    textos: list[str], caixa_largura: float, caixa_altura: float, alinhamento: str
 ) -> tuple[float, list["fitz.Rect"], float, float]:
     """Decide o tamanho de fonte (uniforme, pra manter a cara de carimbo)
     e a posicao de cada campo, preenchendo colunas de cima pra baixo e
     abrindo uma nova coluna a direita quando a altura da caixa acaba -
-    igual texto fluindo em colunas. A altura de cada linha e compacta
-    (proporcional a propria fonte, tipo espacamento simples do Word),
-    entao a fonte tenta crescer ate ocupar a largura disponivel sem
-    esticar as linhas pra preencher a caixa toda - se sobrar altura, ela
-    fica em branco embaixo, ancorada no canto superior esquerdo, em vez
-    de virar espaco extra entre as linhas.
+    igual texto fluindo em colunas.
+
+    O tamanho de fonte e o MAIOR que ainda cabe (largura E altura),
+    achado por busca binaria em cima de `_testar_encaixe` - nao mais um
+    "chute" geometrico inicial (baseado so no formato da caixa, ignorando
+    o texto real dos campos) que so ENCOLHIA a partir dali: esse chute
+    costumava ficar bem menor do que realmente cabia, deixando espaco
+    vazio sobrando toda vez que o usuario diminuia a caixa na interface
+    (pra caixa nao cobrir alguma parte do desenho original).
+
+    Se mesmo assim sobrar altura no tamanho encontrado, ela fica em
+    branco embaixo, ancorada no canto superior esquerdo (compacto, tipo
+    espacamento simples do Word), em vez de esticar as linhas pra
+    preencher a caixa toda - isso continua igual.
 
     Retorna tambem quanto espaco em branco sobrou a esquerda/direita do
     bloco de colunas (apos aplicar o alinhamento) - usado por
     `_desenhar_rodape_data_gravacao` pra decidir se cabe por dentro da
     caixa.
     """
-    tamanho_fonte = max(
-        caixa_altura / max(1, estimar_linhas(len(textos), caixa_largura, caixa_altura)) * fracao_fonte,
-        _TAMANHO_FONTE_MINIMO,
-    )
+    tamanho_fonte = _TAMANHO_FONTE_MINIMO
+    colunas_de_indices, larguras_colunas, _ = _testar_encaixe(textos, caixa_largura, caixa_altura, tamanho_fonte)
 
-    colunas_de_indices: list[list[int]] = []
-    larguras_colunas: list[float] = []
-    altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
-
+    # A altura da caixa e um teto seguro pro maior tamanho de fonte
+    # plausivel (uma fonte maior que a caixa inteira nunca vai caber) -
+    # nao precisa ser justo, so limitar a busca. `_MAX_TENTATIVAS_ENCAIXE`
+    # bisseccoes ja convergem numa precisao muito maior do que o olho
+    # humano percebe.
+    baixo, alto = _TAMANHO_FONTE_MINIMO, max(caixa_altura, _TAMANHO_FONTE_MINIMO)
     for _ in range(_MAX_TENTATIVAS_ENCAIXE):
-        altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
-        linhas_por_coluna = max(1, int(caixa_altura // altura_linha))
+        meio = (baixo + alto) / 2
+        colunas_teste, larguras_teste, cabe = _testar_encaixe(textos, caixa_largura, caixa_altura, meio)
+        if cabe:
+            tamanho_fonte, colunas_de_indices, larguras_colunas = meio, colunas_teste, larguras_teste
+            baixo = meio
+        else:
+            alto = meio
 
-        colunas_de_indices = _agrupar_em_colunas(len(textos), linhas_por_coluna)
-        larguras_colunas = [
-            max(_largura_necessaria(textos[indice], tamanho_fonte) for indice in coluna)
-            for coluna in colunas_de_indices
-        ]
-
-        if sum(larguras_colunas) <= caixa_largura or tamanho_fonte <= _TAMANHO_FONTE_MINIMO:
-            break
-        tamanho_fonte = max(tamanho_fonte * _FATOR_ENCOLHER_FONTE, _TAMANHO_FONTE_MINIMO)
-
+    altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
     largura_usada = sum(larguras_colunas)
     offset_x = _offset_alinhamento(alinhamento, caixa_largura, largura_usada)
 
@@ -313,6 +348,7 @@ def _desenhar_campo(
     campo_rect: "fitz.Rect",
     tamanho_fonte: float,
     morph: "tuple[fitz.Point, fitz.Matrix] | None",
+    alinhamento_texto: int,
 ) -> None:
     # Margem so na horizontal (separa campos vizinhos e afasta da borda
     # da caixa). Na vertical a altura da linha ja e calculada exatamente
@@ -333,15 +369,21 @@ def _desenhar_campo(
     area_texto_pagina = area_texto * pagina.derotation_matrix
     rotacao_texto = pagina.rotation
 
-    # insert_textbox alinha a esquerda e no topo por padrao - e o que
-    # queremos (referencia no canto superior esquerdo da celula, como
-    # paragrafo no Word). Nao encolhe sozinho: se o texto nao couber
-    # (largura OU altura), nao desenha nada e devolve um numero negativo
-    # (o quanto faltou de espaco) - sem lançar erro. O tamanho da fonte
-    # ja foi calculado pra caber (_organizar_em_colunas mede a largura
-    # real de cada campo antes de posiciona-lo), mas mantem esse ultimo
-    # fallback por seguranca (ex: acentuacao com metrica um pouco
-    # diferente do estimado).
+    # `align` posiciona o texto DENTRO da propria celula (que tem a
+    # largura do campo mais largo da coluna - ver _organizar_em_colunas):
+    # com "esquerda" cada linha cola na parede esquerda da celula (igual
+    # paragrafo no Word); com "centro"/"direita", cada linha se alinha
+    # pela SUA propria largura de texto dentro da celula - e por isso
+    # linhas mais curtas acompanham as mais longas, em vez de todas
+    # ficarem coladas a esquerda so porque o bloco inteiro foi deslocado
+    # (ver _offset_alinhamento, que desloca o bloco - os dois mecanismos
+    # juntos que fazem o alinhamento funcionar de verdade). Nao encolhe
+    # sozinho: se o texto nao couber (largura OU altura), nao desenha
+    # nada e devolve um numero negativo (o quanto faltou de espaco) -
+    # sem lançar erro. O tamanho da fonte ja foi calculado pra caber
+    # (_organizar_em_colunas mede a largura real de cada campo antes de
+    # posiciona-lo), mas mantem esse ultimo fallback por seguranca (ex:
+    # acentuacao com metrica um pouco diferente do estimado).
     while tamanho_fonte > _TAMANHO_FONTE_MINIMO:
         coube = shape.insert_textbox(
             area_texto_pagina,
@@ -350,6 +392,7 @@ def _desenhar_campo(
             fontname="helv",
             rotate=rotacao_texto,
             morph=morph,
+            align=alinhamento_texto,
         )
         if coube >= 0:
             return
@@ -360,6 +403,7 @@ def _desenhar_campo(
         texto,
         fontsize=_TAMANHO_FONTE_MINIMO,
         fontname="helv",
+        align=alinhamento_texto,
         rotate=rotacao_texto,
         morph=morph,
     )

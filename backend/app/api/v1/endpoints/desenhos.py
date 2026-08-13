@@ -568,6 +568,29 @@ def gravar_marcacoes_desenho(desenho_id: int, db: Session = Depends(get_db)) -> 
     return _para_leitura(desenho)
 
 
+@router.post(
+    "/{desenho_id}/concluir-impressao",
+    summary="Marca so este desenho como impresso, tirando-o da fila de impressao agrupada",
+)
+def concluir_impressao_individual(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRead:
+    """Equivalente a `/desenhos/concluir-impressao` (em lote, por cor),
+    mas pra quando o usuario imprime um desenho avulso direto da tela
+    dele (ViewerPage) em vez de pela fila agrupada (ImprimirPage) - so
+    marca ESTE desenho, nunca o grupo inteiro da mesma cor.
+    """
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None:
+        raise HTTPException(404, "Desenho nao encontrado.")
+    if not desenho.carimbado:
+        raise HTTPException(400, "Este desenho ainda nao foi carimbado.")
+
+    desenho.impresso = True
+    desenho.impresso_em = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(desenho)
+    return _para_leitura(desenho)
+
+
 def _nome_arquivo_agrupado(cor: str | None, extensao: str) -> str:
     sufixo = f"_{cor.lower()}" if cor else "_todos"
     return f"desenhos_carimbados{sufixo}.{extensao}"

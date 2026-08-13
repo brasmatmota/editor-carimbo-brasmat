@@ -30,10 +30,11 @@ class CampoCarimbo(BaseModel):
     """Definicao de um unico campo dentro do template do carimbo.
 
     Nao guarda posicao: a posicao de cada campo e calculada em tempo de
-    desenho por `app.stamp.layout.calcular_layout`, a partir do formato
-    da caixa escolhida pelo usuario - e isso que permite ao carimbo se
-    reorganizar sozinho (lista vertical numa caixa estreita, grade numa
-    caixa larga) em vez de depender de uma grade fixa no template.
+    desenho por `app.services.pdf.pdf_writer._organizar_em_colunas`, a
+    partir do formato da caixa escolhida pelo usuario - e isso que
+    permite ao carimbo se reorganizar sozinho (lista vertical numa caixa
+    estreita, grade numa caixa larga) em vez de depender de uma grade
+    fixa no template.
     """
 
     chave: str = Field(..., description="Identificador unico do campo, ex: 'codigo'")
@@ -65,8 +66,9 @@ def template_padrao() -> TemplateCarimbo:
 
     Apenas a ordem e o conteudo dos campos - a disposicao em si (quantas
     colunas/linhas) e decidida em tempo de desenho conforme o formato da
-    caixa, ver `app.stamp.layout`. Sem campo de item separado (fica
-    embutido no pedido, ex: "2607928/1") nem de observacoes (dispensado).
+    caixa, ver `app.services.pdf.pdf_writer`. Sem campo de item separado
+    (fica embutido no pedido, ex: "2607928/1") nem de observacoes
+    (dispensado).
     """
     campos_em_ordem = [
         ("os", "OS"),

@@ -7,7 +7,7 @@ import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
-import { calcularLayoutCarimbo, camposDoDesenho } from "@/services/stamp/layoutPreview";
+import { calcularLayoutCarimbo, camposDoDesenho, TAMANHO_FONTE_RODAPE } from "@/services/stamp/layoutPreview";
 import type { Alinhamento, Desenho, Layout, Marcacao, SugestaoPosicao, TipoMarcacao } from "@/types";
 
 // Espessura padrao (px de tela) para o proximo grifo/rabisco desenhado -
@@ -33,6 +33,15 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 // um layout salvo: so um ponto de partida razoavel para o usuario ajustar.
 const CAIXA_PADRAO: CaixaRelativa = { x: 0.65, y: 0.05, largura: 0.3, altura: 0.15, rotacao: 0 };
 const ALINHAMENTO_PADRAO: Alinhamento = "esquerda";
+
+// Espelha _ALINHAMENTO_TEXTO em backend/app/services/pdf/pdf_writer.py -
+// alinha cada LINHA dentro da propria celula (nao so desloca o bloco
+// inteiro), pra bater com o carimbo final de verdade.
+const ALINHAMENTO_TEXTO_CSS: Record<Alinhamento, "left" | "center" | "right"> = {
+  esquerda: "left",
+  centro: "center",
+  direita: "right",
+};
 
 /**
  * Visualizador de um desenho: renderiza o PDF via PDF.js (canvas) e
@@ -79,6 +88,8 @@ export function ViewerPage() {
   const [gravando, setGravando] = useState(false);
   const [mensagemGravar, setMensagemGravar] = useState<string | null>(null);
   const [verGerado, setVerGerado] = useState(false);
+  const [concluindoImpressao, setConcluindoImpressao] = useState(false);
+  const [mensagemConcluirImpressao, setMensagemConcluirImpressao] = useState<string | null>(null);
 
   // Grifar/rabiscar: "mover" e o modo padrao/atual (caixa do carimbo); os
   // outros desligam a interacao da caixa e ligam a do SVG de marcacoes
@@ -507,103 +518,214 @@ export function ViewerPage() {
     }
   }
 
+  async function concluirImpressaoIndividual() {
+    setConcluindoImpressao(true);
+    setMensagemConcluirImpressao(null);
+    try {
+      const atualizado = await apiPost<Desenho>(`/desenhos/${id}/concluir-impressao`);
+      setDesenho(atualizado);
+      setMensagemConcluirImpressao("Impressão concluída.");
+    } catch (erro) {
+      setMensagemConcluirImpressao(erro instanceof ApiError ? erro.message : "Falha ao concluir a impressão.");
+    } finally {
+      setConcluindoImpressao(false);
+    }
+  }
+
   return (
     <div>
-      <p style={{ marginBottom: 16 }}>
+      <p className="sem-impressao" style={{ marginBottom: 16 }}>
         <Link to="/">← Voltar para a lista</Link>
       </p>
 
-      <h1 style={{ marginBottom: 4 }}>{desenho?.codigo_interno ?? `Desenho #${id}`}</h1>
+      <h1 className="sem-impressao" style={{ marginBottom: 4 }}>
+        {desenho?.codigo_interno ?? `Desenho #${id}`}
+      </h1>
       {desenho?.cliente && (
-        <p style={{ color: "#6b7280", marginBottom: 16 }}>{desenho.cliente}</p>
+        <p className="sem-impressao" style={{ color: "#6b7280", marginBottom: 16 }}>
+          {desenho.cliente}
+        </p>
       )}
       {verGerado && (
-        <p style={{ color: "#15803d", fontSize: 13, marginBottom: 12 }}>
+        <p className="sem-impressao" style={{ color: "#15803d", fontSize: 13, marginBottom: 12 }}>
           Mostrando o PDF gerado (com carimbo e/ou marcações já gravados).
         </p>
       )}
 
-      {erro && <p style={{ color: "#b91c1c" }}>{erro}</p>}
+      {erro && <p className="sem-impressao" style={{ color: "#b91c1c" }}>{erro}</p>}
 
-      {!erro && numPaginas === 0 && <p style={{ color: "#6b7280" }}>Carregando PDF…</p>}
-
-      {numPaginas > 1 && (
-        <div style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center" }}>
-          <button
-            type="button"
-            disabled={paginaAtual <= 1}
-            onClick={() => setPaginaAtual((atual) => atual - 1)}
-          >
-            ← Anterior
-          </button>
-          <span style={{ fontSize: 14 }}>
-            Página {paginaAtual} de {numPaginas}
-          </span>
-          <button
-            type="button"
-            disabled={paginaAtual >= numPaginas}
-            onClick={() => setPaginaAtual((atual) => atual + 1)}
-          >
-            Próxima →
-          </button>
-        </div>
+      {!erro && numPaginas === 0 && (
+        <p className="sem-impressao" style={{ color: "#6b7280" }}>
+          Carregando PDF…
+        </p>
       )}
 
-      {mostrarCaixa && mensagemSugestao && (
-        <p style={{ fontSize: 13, color: "#1d4ed8", marginBottom: 12 }}>💡 {mensagemSugestao}</p>
-      )}
+      {/* Toda a barra de acoes fica reunida aqui, ACIMA do PDF - antes
+          ficava espalhada (alinhamento/fundo/salvar abaixo do PDF,
+          gravar/imprimir mais abaixo ainda), obrigando a rolar a tela
+          pra frente e pra tras entre ajustar a caixa e clicar em salvar. */}
+      <div className="sem-impressao">
+        {numPaginas > 1 && (
+          <div style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center" }}>
+            <button
+              type="button"
+              disabled={paginaAtual <= 1}
+              onClick={() => setPaginaAtual((atual) => atual - 1)}
+            >
+              ← Anterior
+            </button>
+            <span style={{ fontSize: 14 }}>
+              Página {paginaAtual} de {numPaginas}
+            </span>
+            <button
+              type="button"
+              disabled={paginaAtual >= numPaginas}
+              onClick={() => setPaginaAtual((atual) => atual + 1)}
+            >
+              Próxima →
+            </button>
+          </div>
+        )}
 
-      {mostrarFerramentasMarcacao && (
-        <div style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <BotaoAtivo ativo={modoMarcacao === "mover"} onClick={() => setModoMarcacao("mover")}>
-            Mover carimbo
-          </BotaoAtivo>
-          <BotaoAtivo ativo={modoMarcacao === "grifo"} onClick={() => setModoMarcacao("grifo")}>
-            Grifar
-          </BotaoAtivo>
-          <BotaoAtivo ativo={modoMarcacao === "rabisco"} onClick={() => setModoMarcacao("rabisco")}>
-            Rabiscar
-          </BotaoAtivo>
-          <BotaoAtivo ativo={modoMarcacao === "selecionar"} onClick={() => setModoMarcacao("selecionar")}>
-            Selecionar marcação
-          </BotaoAtivo>
+        {mostrarCaixa && mensagemSugestao && (
+          <p style={{ fontSize: 13, color: "#1d4ed8", marginBottom: 12 }}>💡 {mensagemSugestao}</p>
+        )}
 
-          {(modoMarcacao === "grifo" || modoMarcacao === "rabisco") && (
-            <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
-              Espessura
-              <input
-                type="range"
-                min={1}
-                max={24}
-                value={espessuraPorTipo[modoMarcacao]}
-                onChange={(evento) => mudarEspessura(Number(evento.target.value))}
-              />
-            </label>
-          )}
+        {mostrarFerramentasMarcacao && (
+          <div style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <BotaoAtivo ativo={modoMarcacao === "mover"} onClick={() => setModoMarcacao("mover")}>
+              Mover carimbo
+            </BotaoAtivo>
+            <BotaoAtivo ativo={modoMarcacao === "grifo"} onClick={() => setModoMarcacao("grifo")}>
+              Grifar
+            </BotaoAtivo>
+            <BotaoAtivo ativo={modoMarcacao === "rabisco"} onClick={() => setModoMarcacao("rabisco")}>
+              Rabiscar
+            </BotaoAtivo>
+            <BotaoAtivo ativo={modoMarcacao === "selecionar"} onClick={() => setModoMarcacao("selecionar")}>
+              Selecionar marcação
+            </BotaoAtivo>
 
-          {modoMarcacao === "selecionar" && marcacaoSelecionadaId != null && (
-            <>
+            {(modoMarcacao === "grifo" || modoMarcacao === "rabisco") && (
               <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
                 Espessura
                 <input
                   type="range"
                   min={1}
                   max={24}
-                  value={marcacoesParaExibir.find((marcacao) => marcacao.id === marcacaoSelecionadaId)?.espessura ?? 1}
+                  value={espessuraPorTipo[modoMarcacao]}
                   onChange={(evento) => mudarEspessura(Number(evento.target.value))}
                 />
               </label>
-              <button type="button" onClick={() => void apagarMarcacaoSelecionada()} style={{ fontSize: 13 }}>
-                Apagar marcação
+            )}
+
+            {modoMarcacao === "selecionar" && marcacaoSelecionadaId != null && (
+              <>
+                <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
+                  Espessura
+                  <input
+                    type="range"
+                    min={1}
+                    max={24}
+                    value={marcacoesParaExibir.find((marcacao) => marcacao.id === marcacaoSelecionadaId)?.espessura ?? 1}
+                    onChange={(evento) => mudarEspessura(Number(evento.target.value))}
+                  />
+                </label>
+                <button type="button" onClick={() => void apagarMarcacaoSelecionada()} style={{ fontSize: 13 }}>
+                  Apagar marcação
+                </button>
+              </>
+            )}
+            {mensagemMarcacao && <span style={{ fontSize: 13, color: "#b91c1c" }}>{mensagemMarcacao}</span>}
+          </div>
+        )}
+
+        {mostrarCaixa && (
+          <div style={{ marginBottom: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <span style={{ fontSize: 13, color: "#6b7280" }}>Alinhamento do conteúdo:</span>
+            <BotaoAtivo ativo={alinhamento === "esquerda"} onClick={() => setAlinhamento("esquerda")}>
+              Alinhar à esquerda
+            </BotaoAtivo>
+            <BotaoAtivo ativo={alinhamento === "centro"} onClick={() => setAlinhamento("centro")}>
+              Centralizar
+            </BotaoAtivo>
+            <BotaoAtivo ativo={alinhamento === "direita"} onClick={() => setAlinhamento("direita")}>
+              Alinhar à direita
+            </BotaoAtivo>
+            <span style={{ fontSize: 13, color: "#6b7280", marginLeft: 8 }}>Fundo:</span>
+            <BotaoAtivo ativo={!fundoBranco} onClick={() => setFundoBranco(false)}>
+              Transparente
+            </BotaoAtivo>
+            <BotaoAtivo ativo={fundoBranco} onClick={() => setFundoBranco(true)}>
+              Branco
+            </BotaoAtivo>
+          </div>
+        )}
+
+        {mostrarCaixa && (
+          <div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
+            <button type="button" onClick={() => void salvarPosicao()} disabled={salvando}>
+              {salvando ? "Salvando…" : "Salvar posição"}
+            </button>
+            <button type="button" onClick={cancelarEdicao} disabled={salvando}>
+              Cancelar
+            </button>
+            {mensagemSalvar && <span style={{ fontSize: 13 }}>{mensagemSalvar}</span>}
+          </div>
+        )}
+
+        {mostrarFerramentasMarcacao && marcacoes.length > 0 && (
+          <div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
+            <button type="button" onClick={() => void gravarMarcacoesNoPdf()} disabled={gravandoMarcacoes}>
+              {gravandoMarcacoes ? "Gravando…" : "Gravar marcações"}
+            </button>
+            {mensagemGravarMarcacoes && <span style={{ fontSize: 13 }}>{mensagemGravarMarcacoes}</span>}
+          </div>
+        )}
+
+        {layoutSalvo && (
+          <div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
+            <button type="button" onClick={() => void gravarCarimbo()} disabled={gravando}>
+              {gravando ? "Gravando…" : "Gravar carimbo"}
+            </button>
+            {mensagemGravar && <span style={{ fontSize: 13 }}>{mensagemGravar}</span>}
+          </div>
+        )}
+
+        {temPdfGerado && (
+          <div style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" onClick={() => setVerGerado((atual) => !atual)}>
+              {verGerado ? "Ver original" : "Ver PDF gerado"}
+            </button>
+            {verGerado && (
+              <button type="button" onClick={() => window.print()}>
+                Imprimir
               </button>
-            </>
-          )}
-          {mensagemMarcacao && <span style={{ fontSize: 13, color: "#b91c1c" }}>{mensagemMarcacao}</span>}
-        </div>
-      )}
+            )}
+            {/* Baixa via blob (nao <a href> direto) porque a rota exige o
+                header Authorization. O download em si (nao target="_blank")
+                continua evitando que o navegador tente renderizar o PDF no
+                visualizador nativo dele - isso ja causou tela preta com
+                PyMuPDF em producao (ver 8fad30f). Forcando o download, o
+                usuario abre com o app de PDF padrao do sistema, que
+                imprime o arquivo de verdade. */}
+            <button type="button" onClick={() => void baixarPdfGerado()} style={{ fontSize: 13 }}>
+              Baixar PDF (para imprimir)
+            </button>
+            {desenho?.impresso ? (
+              <span style={{ fontSize: 13, color: "#15803d" }}>✓ Impresso</span>
+            ) : (
+              <button type="button" onClick={() => void concluirImpressaoIndividual()} disabled={concluindoImpressao} style={{ fontSize: 13 }}>
+                {concluindoImpressao ? "Concluindo…" : "Concluir impressão"}
+              </button>
+            )}
+            {mensagemConcluirImpressao && <span style={{ fontSize: 13 }}>{mensagemConcluirImpressao}</span>}
+          </div>
+        )}
+      </div>
 
       <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
-        <canvas ref={canvasRef} style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
+        <canvas ref={canvasRef} className="pagina-impressao" style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
         {mostrarCaixa && (
           <div style={{ position: "absolute", inset: 0, pointerEvents: modoMarcacao === "mover" ? "auto" : "none" }}>
             <EditableBox
@@ -626,118 +748,86 @@ export function ViewerPage() {
           />
         )}
         {mostrarCaixa && layoutPrevia && (
-          // pointerEvents: none para os cliques/arrastos continuarem
-          // indo para o EditableBox por baixo, nao para o texto da previa.
-          <div
-            style={{
-              position: "absolute",
-              left: `${caixa.x * 100}%`,
-              top: `${caixa.y * 100}%`,
-              width: `${caixa.largura * 100}%`,
-              height: `${caixa.altura * 100}%`,
-              overflow: "hidden",
-              pointerEvents: "none",
-              transform: `rotate(${caixa.rotacao}deg)`,
-              // So um indicativo visual (o PDF final e que manda) - mostra
-              // que o fundo vai cobrir o que tiver do desenho ali embaixo.
-              backgroundColor: fundoBranco ? "#fff" : undefined,
-            }}
-          >
-            {layoutPrevia.campos.map((campo, indice) => (
+          <>
+            {/* pointerEvents: none para os cliques/arrastos continuarem
+                indo para o EditableBox por baixo, nao para o texto da previa. */}
+            <div
+              style={{
+                position: "absolute",
+                left: `${caixa.x * 100}%`,
+                top: `${caixa.y * 100}%`,
+                width: `${caixa.largura * 100}%`,
+                height: `${caixa.altura * 100}%`,
+                overflow: "hidden",
+                pointerEvents: "none",
+                transform: `rotate(${caixa.rotacao}deg)`,
+                // So um indicativo visual (o PDF final e que manda) - mostra
+                // que o fundo vai cobrir o que tiver do desenho ali embaixo.
+                backgroundColor: fundoBranco ? "#fff" : undefined,
+              }}
+            >
+              {layoutPrevia.campos.map((campo, indice) => (
+                <div
+                  key={indice}
+                  style={{
+                    position: "absolute",
+                    left: `${(campo.x / caixaLarguraPx) * 100}%`,
+                    top: `${(campo.y / caixaAlturaPx) * 100}%`,
+                    width: `${(campo.largura / caixaLarguraPx) * 100}%`,
+                    height: `${(campo.altura / caixaAlturaPx) * 100}%`,
+                    fontSize: layoutPrevia.tamanhoFonte,
+                    lineHeight: `${layoutPrevia.tamanhoFonte * 1.75}px`,
+                    fontFamily: "Helvetica, Arial, sans-serif",
+                    color: "#000",
+                    textAlign: ALINHAMENTO_TEXTO_CSS[alinhamento],
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    padding: "0 1.5px",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  {campo.texto}
+                </div>
+              ))}
+            </div>
+            {/* Preview do rodape "Impresso em" - fora do container acima
+                (que corta com overflow:hidden) porque o rodape de verdade
+                pode cair FORA da borda tracejada quando nao sobra espaco
+                por dentro (ver calcularRodape/_desenhar_rodape_data_gravacao).
+                Mesmo transform de rotacao, pra girar junto com a caixa. */}
+            <div
+              style={{
+                position: "absolute",
+                left: `${caixa.x * 100}%`,
+                top: `${caixa.y * 100}%`,
+                width: `${caixa.largura * 100}%`,
+                height: `${caixa.altura * 100}%`,
+                pointerEvents: "none",
+                transform: `rotate(${caixa.rotacao}deg)`,
+              }}
+            >
               <div
-                key={indice}
                 style={{
                   position: "absolute",
-                  left: `${(campo.x / caixaLarguraPx) * 100}%`,
-                  top: `${(campo.y / caixaAlturaPx) * 100}%`,
-                  width: `${(campo.largura / caixaLarguraPx) * 100}%`,
-                  height: `${(campo.altura / caixaAlturaPx) * 100}%`,
-                  fontSize: layoutPrevia.tamanhoFonte,
-                  lineHeight: `${layoutPrevia.tamanhoFonte * 1.75}px`,
+                  left: `${(layoutPrevia.rodape.x / caixaLarguraPx) * 100}%`,
+                  top: `${(layoutPrevia.rodape.y / caixaAlturaPx) * 100}%`,
+                  width: `${(layoutPrevia.rodape.largura / caixaLarguraPx) * 100}%`,
+                  height: `${(layoutPrevia.rodape.altura / caixaAlturaPx) * 100}%`,
+                  fontSize: TAMANHO_FONTE_RODAPE,
                   fontFamily: "Helvetica, Arial, sans-serif",
                   color: "#000",
                   whiteSpace: "nowrap",
                   overflow: "hidden",
-                  padding: "0 1.5px",
-                  boxSizing: "border-box",
+                  writingMode: "vertical-rl",
+                  transform: "rotate(180deg)",
                 }}
               >
-                {campo.texto}
+                {layoutPrevia.rodape.texto}
               </div>
-            ))}
-          </div>
+            </div>
+          </>
         )}
       </div>
-
-      {mostrarCaixa && (
-        <div style={{ marginTop: 16, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span style={{ fontSize: 13, color: "#6b7280" }}>Alinhamento do conteúdo:</span>
-          <BotaoAtivo ativo={alinhamento === "esquerda"} onClick={() => setAlinhamento("esquerda")}>
-            Alinhar à esquerda
-          </BotaoAtivo>
-          <BotaoAtivo ativo={alinhamento === "centro"} onClick={() => setAlinhamento("centro")}>
-            Centralizar
-          </BotaoAtivo>
-          <BotaoAtivo ativo={alinhamento === "direita"} onClick={() => setAlinhamento("direita")}>
-            Alinhar à direita
-          </BotaoAtivo>
-          <span style={{ fontSize: 13, color: "#6b7280", marginLeft: 8 }}>Fundo:</span>
-          <BotaoAtivo ativo={!fundoBranco} onClick={() => setFundoBranco(false)}>
-            Transparente
-          </BotaoAtivo>
-          <BotaoAtivo ativo={fundoBranco} onClick={() => setFundoBranco(true)}>
-            Branco
-          </BotaoAtivo>
-        </div>
-      )}
-
-      {mostrarCaixa && (
-        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
-          <button type="button" onClick={() => void salvarPosicao()} disabled={salvando}>
-            {salvando ? "Salvando…" : "Salvar posição"}
-          </button>
-          <button type="button" onClick={cancelarEdicao} disabled={salvando}>
-            Cancelar
-          </button>
-          {mensagemSalvar && <span style={{ fontSize: 13 }}>{mensagemSalvar}</span>}
-        </div>
-      )}
-
-      {mostrarFerramentasMarcacao && marcacoes.length > 0 && (
-        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
-          <button type="button" onClick={() => void gravarMarcacoesNoPdf()} disabled={gravandoMarcacoes}>
-            {gravandoMarcacoes ? "Gravando…" : "Gravar marcações"}
-          </button>
-          {mensagemGravarMarcacoes && <span style={{ fontSize: 13 }}>{mensagemGravarMarcacoes}</span>}
-        </div>
-      )}
-
-      {layoutSalvo && (
-        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
-          <button type="button" onClick={() => void gravarCarimbo()} disabled={gravando}>
-            {gravando ? "Gravando…" : "Gravar carimbo"}
-          </button>
-          {mensagemGravar && <span style={{ fontSize: 13 }}>{mensagemGravar}</span>}
-        </div>
-      )}
-
-      {temPdfGerado && (
-        <div style={{ marginTop: 12, display: "flex", gap: 12, alignItems: "center" }}>
-          <button type="button" onClick={() => setVerGerado((atual) => !atual)}>
-            {verGerado ? "Ver original" : "Ver PDF gerado"}
-          </button>
-          {/* Baixa via blob (nao <a href> direto) porque a rota exige o
-              header Authorization. O download em si (nao target="_blank")
-              continua evitando que o navegador tente renderizar o PDF no
-              visualizador nativo dele - isso ja causou tela preta com
-              PyMuPDF em producao (ver 8fad30f). Forcando o download, o
-              usuario abre com o app de PDF padrao do sistema, que
-              imprime o arquivo de verdade. */}
-          <button type="button" onClick={() => void baixarPdfGerado()} style={{ fontSize: 13 }}>
-            Baixar PDF (para imprimir)
-          </button>
-        </div>
-      )}
     </div>
   );
 }
