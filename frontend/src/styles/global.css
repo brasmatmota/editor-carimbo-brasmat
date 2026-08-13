@@ -35,8 +35,31 @@ body {
     background: #fff;
   }
 
+  /* AppLayout reserva padding:24px no <main> pra respiro em tela - na
+     impressao isso somava ~6mm de cada lado por cima da margem de
+     @page, encolhendo o desenho a toa. Zerado so aqui (nao no elemento
+     em si) pra nao afetar a tela. */
+  main {
+    padding: 0 !important;
+  }
+
+  /* width/max-width/border sao estilos inline (definidos via JS em
+     ImprimirPage.tsx) pensados pra tela - !important aqui e necessario
+     pra sobrescreve-los so na impressao. width:auto + max-width/
+     max-height juntos (em vez de so max-width) fazem o navegador
+     escolher a MAIOR escala que caiba nas duas dimensoes da folha -
+     limitar so a largura deixava a imagem mais alta que uma pagina
+     (aspecto do desenho variavel), daí o Chrome cortava o canvas ao
+     meio e sobrava uma folha quase em branco so com o resto cortado. */
   .pagina-impressao {
+    width: auto !important;
+    height: auto !important;
+    max-width: 100% !important;
+    max-height: 100vh !important;
+    margin: 0 auto !important;
+    border: none !important;
     page-break-after: always;
+    page-break-inside: avoid;
   }
 
   .pagina-impressao:last-child {
