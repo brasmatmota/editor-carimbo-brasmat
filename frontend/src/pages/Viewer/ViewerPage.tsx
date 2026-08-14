@@ -7,8 +7,14 @@ import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
-import { calcularLayoutCarimbo, camposDoDesenho, TAMANHO_FONTE_RODAPE } from "@/services/stamp/layoutPreview";
-import type { Alinhamento, Desenho, Layout, Marcacao, SugestaoPosicao, TipoMarcacao } from "@/types";
+import {
+  calcularLayoutCarimbo,
+  camposDoDesenho,
+  POSICOES_RODAPE,
+  ROTULO_POSICAO_RODAPE,
+  TAMANHO_FONTE_RODAPE,
+} from "@/services/stamp/layoutPreview";
+import type { Alinhamento, Desenho, Layout, Marcacao, PosicaoRodape, SugestaoPosicao, TipoMarcacao } from "@/types";
 
 // Espessura padrao (px de tela) para o proximo grifo/rabisco desenhado -
 // grifo comeca mais grosso (marca-texto), rabisco mais fino (caneta).
@@ -33,6 +39,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 // um layout salvo: so um ponto de partida razoavel para o usuario ajustar.
 const CAIXA_PADRAO: CaixaRelativa = { x: 0.65, y: 0.05, largura: 0.3, altura: 0.15, rotacao: 0 };
 const ALINHAMENTO_PADRAO: Alinhamento = "esquerda";
+const POSICAO_RODAPE_PADRAO: PosicaoRodape = "automatico";
 
 // Espelha _ALINHAMENTO_TEXTO em backend/app/services/pdf/pdf_writer.py -
 // alinha cada LINHA dentro da propria celula (nao so desloca o bloco
@@ -72,6 +79,12 @@ export function ViewerPage() {
   // original ali embaixo) em vez de transparente - mesma logica de
   // separacao de `caixa` que o alinhamento.
   const [fundoBranco, setFundoBranco] = useState(false);
+  // Lado onde a legenda "Impresso em" e desenhada - "automatico" deixa
+  // o backend escolher a parede oposta ao alinhamento do conteudo (ver
+  // _lado_rodape em pdf_writer.py); "esquerda"/"direita" fixam um lado,
+  // pro usuario poder tirar a legenda de cima de uma parte do desenho
+  // onde a escolha automatica calhou de cair mal.
+  const [posicaoRodape, setPosicaoRodape] = useState<PosicaoRodape>(POSICAO_RODAPE_PADRAO);
   // Guarda o ponto de partida da caixa quando ele veio de uma sugestao
   // automatica (ver useEffect de carregar layout mais abaixo) - "Cancelar"
   // deve voltar pra essa sugestao, nao pro canto padrao fixo, senao
@@ -80,6 +93,7 @@ export function ViewerPage() {
     caixa: CaixaRelativa;
     alinhamento: Alinhamento;
     fundoBranco: boolean;
+    posicaoRodape: PosicaoRodape;
   } | null>(null);
   const [mensagemSugestao, setMensagemSugestao] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
@@ -134,6 +148,7 @@ export function ViewerPage() {
     setCaixa(CAIXA_PADRAO);
     setAlinhamento(ALINHAMENTO_PADRAO);
     setFundoBranco(false);
+    setPosicaoRodape(POSICAO_RODAPE_PADRAO);
     setSugestaoInicial(null);
     setMensagemSugestao(null);
 
@@ -173,6 +188,7 @@ export function ViewerPage() {
           });
           setAlinhamento(layout.alinhamento);
           setFundoBranco(layout.fundo_branco);
+          setPosicaoRodape(layout.posicao_rodape);
           return;
         }
 
@@ -194,10 +210,12 @@ export function ViewerPage() {
             setCaixa(caixaSugerida);
             setAlinhamento(sugestao.alinhamento);
             setFundoBranco(sugestao.fundo_branco);
+            setPosicaoRodape(sugestao.posicao_rodape);
             setSugestaoInicial({
               caixa: caixaSugerida,
               alinhamento: sugestao.alinhamento,
               fundoBranco: sugestao.fundo_branco,
+              posicaoRodape: sugestao.posicao_rodape,
             });
             setMensagemSugestao(
               sugestao.origem === "parecido"
@@ -301,8 +319,8 @@ export function ViewerPage() {
   const caixaAlturaPx = tamanhoContainer.altura * caixa.altura;
   const layoutPrevia = useMemo(() => {
     if (!desenho || caixaLarguraPx <= 0 || caixaAlturaPx <= 0) return null;
-    return calcularLayoutCarimbo(camposDoDesenho(desenho), caixaLarguraPx, caixaAlturaPx, alinhamento);
-  }, [desenho, caixaLarguraPx, caixaAlturaPx, alinhamento]);
+    return calcularLayoutCarimbo(camposDoDesenho(desenho), caixaLarguraPx, caixaAlturaPx, alinhamento, posicaoRodape);
+  }, [desenho, caixaLarguraPx, caixaAlturaPx, alinhamento, posicaoRodape]);
 
   // Fator de conversao entre pixels de tela (unidade que o SVG de
   // marcacoes desenha) e pontos PDF (unidade que a API/banco guardam,
@@ -331,6 +349,7 @@ export function ViewerPage() {
         ...caixa,
         alinhamento,
         fundo_branco: fundoBranco,
+        posicao_rodape: posicaoRodape,
       });
       setLayoutSalvo(layout);
       setMensagemSugestao(null);
@@ -342,6 +361,16 @@ export function ViewerPage() {
     }
   }
 
+  // Navega pela lista fixa POSICOES_RODAPE (automatico + as 4 paredes x
+  // dentro/fora) em vez de um botao por posicao - "Anterior"/"Proximo"
+  // ciclam (volta pro inicio depois do fim e vice-versa) ate o usuario
+  // achar o lugar certo, vendo o resultado na previa a cada clique.
+  function mudarPosicaoRodape(direcao: 1 | -1) {
+    const indiceAtual = POSICOES_RODAPE.indexOf(posicaoRodape);
+    const proximoIndice = (indiceAtual + direcao + POSICOES_RODAPE.length) % POSICOES_RODAPE.length;
+    setPosicaoRodape(POSICOES_RODAPE[proximoIndice]);
+  }
+
   function cancelarEdicao() {
     // Volta pro layout salvo se existir; senao, pra sugestao automatica
     // que preencheu a caixa ao abrir (se houve uma); senao, pro padrao
@@ -350,14 +379,17 @@ export function ViewerPage() {
       setCaixa({ ...layoutSalvo });
       setAlinhamento(layoutSalvo.alinhamento);
       setFundoBranco(layoutSalvo.fundo_branco);
+      setPosicaoRodape(layoutSalvo.posicao_rodape);
     } else if (sugestaoInicial) {
       setCaixa(sugestaoInicial.caixa);
       setAlinhamento(sugestaoInicial.alinhamento);
       setFundoBranco(sugestaoInicial.fundoBranco);
+      setPosicaoRodape(sugestaoInicial.posicaoRodape);
     } else {
       setCaixa(CAIXA_PADRAO);
       setAlinhamento(ALINHAMENTO_PADRAO);
       setFundoBranco(false);
+      setPosicaoRodape(POSICAO_RODAPE_PADRAO);
     }
     setMensagemSalvar(null);
   }
@@ -503,6 +535,7 @@ export function ViewerPage() {
         ...caixa,
         alinhamento,
         fundo_branco: fundoBranco,
+        posicao_rodape: posicaoRodape,
       });
       setLayoutSalvo(layout);
       setMensagemSugestao(null);
@@ -659,6 +692,16 @@ export function ViewerPage() {
             <BotaoAtivo ativo={fundoBranco} onClick={() => setFundoBranco(true)}>
               Branco
             </BotaoAtivo>
+            <span style={{ fontSize: 13, color: "#6b7280", marginLeft: 8 }}>Legenda "Impresso em":</span>
+            <button type="button" onClick={() => mudarPosicaoRodape(-1)} style={{ fontSize: 13 }}>
+              ← Anterior
+            </button>
+            <span style={{ fontSize: 13, minWidth: 110, textAlign: "center" }}>
+              {ROTULO_POSICAO_RODAPE[posicaoRodape]}
+            </span>
+            <button type="button" onClick={() => mudarPosicaoRodape(1)} style={{ fontSize: 13 }}>
+              Próximo →
+            </button>
           </div>
         )}
 
@@ -775,8 +818,7 @@ export function ViewerPage() {
                     top: `${(campo.y / caixaAlturaPx) * 100}%`,
                     width: `${(campo.largura / caixaLarguraPx) * 100}%`,
                     height: `${(campo.altura / caixaAlturaPx) * 100}%`,
-                    fontSize: layoutPrevia.tamanhoFonte,
-                    lineHeight: `${layoutPrevia.tamanhoFonte * 1.75}px`,
+                    lineHeight: `${campo.tamanhoFonte * 1.75}px`,
                     fontFamily: "Helvetica, Arial, sans-serif",
                     color: "#000",
                     textAlign: ALINHAMENTO_TEXTO_CSS[alinhamento],
@@ -786,7 +828,20 @@ export function ViewerPage() {
                     boxSizing: "border-box",
                   }}
                 >
-                  {campo.texto}
+                  {/* Rotulo (ex: "CÓD") menor que o valor (ex: "CF058254 V",
+                      a informacao que realmente importa) - dois <span> em
+                      vez de um so texto, alinhados pela linha de base por
+                      padrao do CSS (vertical-align: baseline), sem precisar
+                      calcular isso na mao feito o backend (ver
+                      _desenhar_rotulo_e_valor em pdf_writer.py). */}
+                  {campo.valor ? (
+                    <>
+                      <span style={{ fontSize: campo.tamanhoFonteRotulo }}>{campo.rotulo}: </span>
+                      <span style={{ fontSize: campo.tamanhoFonte }}>{campo.valor}</span>
+                    </>
+                  ) : (
+                    <span style={{ fontSize: campo.tamanhoFonte }}>{campo.rotulo}</span>
+                  )}
                 </div>
               ))}
             </div>
@@ -818,8 +873,14 @@ export function ViewerPage() {
                   color: "#000",
                   whiteSpace: "nowrap",
                   overflow: "hidden",
-                  writingMode: "vertical-rl",
-                  transform: "rotate(180deg)",
+                  textAlign: layoutPrevia.rodape.alinhamentoTexto,
+                  // vertical (esquerda/direita): texto de baixo pra cima,
+                  // igual "Girar Texto para Cima" do Excel. horizontal
+                  // (cantos): texto normal, igual o resto do carimbo -
+                  // alinhado a esquerda ou direita conforme o canto.
+                  ...(layoutPrevia.rodape.vertical
+                    ? { writingMode: "vertical-rl" as const, transform: "rotate(180deg)" }
+                    : {}),
                 }}
               >
                 {layoutPrevia.rodape.texto}

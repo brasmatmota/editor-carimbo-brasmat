@@ -15,6 +15,20 @@ class LayoutEntrada(BaseModel):
     rotacao: float = 0.0
     alinhamento: Literal["esquerda", "centro", "direita"] = "esquerda"
     fundo_branco: bool = False
+    # Posicao da legenda "Impresso em": "automatico" (padrao, decide
+    # sozinho), esquerda/direita (parede inteira) ou um dos 4 cantos -
+    # cada uma x dentro/fora (ver POSICOES_RODAPE em
+    # app/services/pdf/pdf_writer.py) - o frontend navega entre elas com
+    # botoes "Anterior"/"Proximo" em vez de um botao por posicao.
+    posicao_rodape: Literal[
+        "automatico",
+        "esquerda_dentro", "esquerda_fora",
+        "direita_dentro", "direita_fora",
+        "cima_esquerda_dentro", "cima_esquerda_fora",
+        "cima_direita_dentro", "cima_direita_fora",
+        "baixo_esquerda_dentro", "baixo_esquerda_fora",
+        "baixo_direita_dentro", "baixo_direita_fora",
+    ] = "automatico"
 
 
 class LayoutRead(LayoutEntrada):

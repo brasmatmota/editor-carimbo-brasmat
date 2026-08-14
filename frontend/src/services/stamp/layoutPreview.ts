@@ -9,9 +9,18 @@
  * backend) sao reaproveitadas aqui como pixels de tela. Essa e a troca
  * escolhida: instantaneo enquanto o usuario arrasta a caixa, em vez de
  * fiel-mas-lento (que exigiria gerar o PDF de verdade a cada ajuste).
+ *
+ * Uma divergencia do backend que o navegador NAO tem: get_text_length
+ * do PyMuPDF pode subestimar bastante a largura de texto acentuado (ex:
+ * "CÓD" - confirmado empiricamente, ver pdf_writer.py), entao o backend
+ * usa uma busca real (insert_textbox como "juiz") pra medir esses casos.
+ * `canvas.measureText` do navegador nao tem essa divergencia (mede
+ * certo pra texto acentuado), entao a estimativa simples com folga
+ * percentual basta aqui.
+ *
  * Ver ViewerPage.tsx.
  */
-import type { Alinhamento, Desenho } from "@/types";
+import type { Alinhamento, Desenho, PosicaoRodape } from "@/types";
 
 const MARGEM_INTERNA_PX = 1.5;
 const TAMANHO_FONTE_MINIMO = 4.0;
@@ -19,10 +28,18 @@ const ESPACAMENTO_ENTRE_LINHAS = 1.75;
 const TENTATIVAS_BUSCA_FONTE = 30;
 // Exportado: ViewerPage usa o mesmo valor pra estilizar o preview do
 // rodape "Impresso em" (texto vertical), sem duplicar o numero magico.
-export const TAMANHO_FONTE_RODAPE = 5.0;
+// Espelha _TAMANHO_FONTE_RODAPE em backend/app/services/pdf/pdf_writer.py.
+export const TAMANHO_FONTE_RODAPE = 7.0;
 const ESPACO_RODAPE_BORDA = 1.5;
 const ALTURA_RODAPE = TAMANHO_FONTE_RODAPE * ESPACAMENTO_ENTRE_LINHAS;
 const FOLGA_MINIMA_RODAPE = 2.0;
+// Espelha _ESPACO_ENTRE_COLUNAS_PONTOS em backend/app/services/pdf/pdf_writer.py.
+const ESPACO_ENTRE_COLUNAS = 3.0;
+// Espelha _FRACAO_FONTE_ROTULO - o rotulo (ex: "CÓD") e desenhado menor
+// que o valor (ex: "CF058254 V", a informacao que realmente importa).
+const FRACAO_FONTE_ROTULO = 0.72;
+// Espelha _MARGEM_SEGURANCA_TEXTO.
+const MARGEM_SEGURANCA_TEXTO = 0.95;
 
 interface CampoTemplate {
   chave: string;
@@ -36,14 +53,19 @@ export const CAMPOS_TEMPLATE: CampoTemplate[] = [
   { chave: "pedido", rotulo: "PED" },
   { chave: "quantidade", rotulo: "QTD" },
   { chave: "cliente", rotulo: "CLIENTE" },
-  { chave: "entrega", rotulo: "DATA ENTREGA" },
+  { chave: "entrega", rotulo: "ENTREGA" },
 ];
 
 const DIAS_ANTECIPACAO_ENTREGA = 7;
 
+function anoAbreviado(ano: number): string {
+  return String(ano).slice(-2).padStart(2, "0");
+}
+
 /** Espelha _formatar_pedido/_formatar_quantidade/_formatar_entrega em
  * backend/app/api/v1/endpoints/desenhos.py - mesmos valores que vao
- * pro carimbo de verdade. */
+ * pro carimbo de verdade. Ano abreviado (DD/MM/AA) - mesma regra vale
+ * pra qualquer ano, nao so o atual. */
 export function valoresDoDesenho(desenho: Desenho): Record<string, string> {
   const pedido = desenho.pedido
     ? desenho.item
@@ -66,7 +88,7 @@ export function valoresDoDesenho(desenho: Desenho): Record<string, string> {
       data.setUTCDate(data.getUTCDate() - DIAS_ANTECIPACAO_ENTREGA);
       const dd = String(data.getUTCDate()).padStart(2, "0");
       const mm = String(data.getUTCMonth() + 1).padStart(2, "0");
-      entrega = `${dd}/${mm}/${data.getUTCFullYear()}`;
+      entrega = `${dd}/${mm}/${anoAbreviado(data.getUTCFullYear())}`;
     }
   }
 
@@ -80,9 +102,13 @@ export function valoresDoDesenho(desenho: Desenho): Record<string, string> {
   };
 }
 
-function textoDoCampo(campo: CampoTemplate, valores: Record<string, string>): string {
-  const valor = valores[campo.chave] ?? "";
-  return valor ? `${campo.rotulo}: ${valor}` : campo.rotulo;
+export interface ParteCampo {
+  rotulo: string;
+  valor: string;
+}
+
+function partesDoCampo(campo: CampoTemplate, valores: Record<string, string>): ParteCampo {
+  return { rotulo: campo.rotulo, valor: valores[campo.chave] ?? "" };
 }
 
 // Contexto 2D fora da tela, so para medir texto (canvas nunca anexado
@@ -95,10 +121,25 @@ function obterContextoMedicao(): CanvasRenderingContext2D {
   return contextoMedicao!;
 }
 
-function larguraNecessaria(texto: string, tamanhoFonte: number): number {
+function medirTexto(texto: string, tamanhoFonte: number): number {
   const ctx = obterContextoMedicao();
   ctx.font = `${tamanhoFonte}px Helvetica, Arial, sans-serif`;
-  const larguraTexto = ctx.measureText(texto).width / 0.9;
+  return ctx.measureText(texto).width;
+}
+
+/** Espelha _largura_necessaria em backend/app/services/pdf/pdf_writer.py -
+ * rotulo (fonte menor, FRACAO_FONTE_ROTULO) + valor (fonte cheia)
+ * medidos separadamente e somados, com a folga de seguranca de 5%. */
+function larguraNecessaria(parte: ParteCampo, tamanhoFonte: number): number {
+  let larguraTexto: number;
+  if (parte.valor) {
+    const tamanhoRotulo = tamanhoFonte * FRACAO_FONTE_ROTULO;
+    const larguraRotulo = medirTexto(`${parte.rotulo}: `, tamanhoRotulo);
+    const larguraValor = medirTexto(parte.valor, tamanhoFonte);
+    larguraTexto = (larguraRotulo + larguraValor) / MARGEM_SEGURANCA_TEXTO;
+  } else {
+    larguraTexto = medirTexto(parte.rotulo, tamanhoFonte) / MARGEM_SEGURANCA_TEXTO;
+  }
   return larguraTexto + MARGEM_INTERNA_PX * 2;
 }
 
@@ -125,30 +166,40 @@ interface ResultadoEncaixe {
   cabe: boolean;
 }
 
+/** Soma das larguras das colunas + o espaco extra ENTRE elas - n
+ * colunas tem (n-1) "gaps" entre si. Espelha _largura_total_colunas. */
+function larguraTotalColunas(larguras: number[]): number {
+  return larguras.reduce((total, largura) => total + largura, 0) + ESPACO_ENTRE_COLUNAS * Math.max(0, larguras.length - 1);
+}
+
 /** Espelha _testar_encaixe em backend/app/services/pdf/pdf_writer.py:
  * pra um tamanho de fonte candidato, quantas linhas cabem por coluna
  * (altura), como os campos se agrupam dado isso, a largura que cada
- * coluna precisa - e se a soma cabe na largura da caixa. */
+ * coluna precisa - e se a soma (+ o espaco entre colunas) cabe na
+ * largura da caixa. */
 function testarEncaixe(
-  textos: string[],
+  partes: ParteCampo[],
   caixaLargura: number,
   caixaAltura: number,
   tamanhoFonte: number
 ): ResultadoEncaixe {
   const alturaLinha = tamanhoFonte * ESPACAMENTO_ENTRE_LINHAS;
   const linhasPorColuna = Math.max(1, Math.floor(caixaAltura / alturaLinha));
-  const colunas = agruparEmColunas(textos.length, linhasPorColuna);
-  const larguras = colunas.map((coluna) => Math.max(...coluna.map((indice) => larguraNecessaria(textos[indice], tamanhoFonte))));
-  const cabe = larguras.reduce((total, largura) => total + largura, 0) <= caixaLargura;
+  const colunas = agruparEmColunas(partes.length, linhasPorColuna);
+  const larguras = colunas.map((coluna) => Math.max(...coluna.map((indice) => larguraNecessaria(partes[indice], tamanhoFonte))));
+  const cabe = larguraTotalColunas(larguras) <= caixaLargura;
   return { colunas, larguras, cabe };
 }
 
 export interface CampoPosicionado {
-  texto: string;
+  rotulo: string;
+  valor: string;
   x: number;
   y: number;
   largura: number;
   altura: number;
+  tamanhoFonte: number;
+  tamanhoFonteRotulo: number;
 }
 
 export interface RodapePosicionado {
@@ -157,7 +208,44 @@ export interface RodapePosicionado {
   y: number;
   largura: number;
   altura: number;
+  /** true = texto vertical (baixo pra cima, paredes esquerda/direita);
+   * false = horizontal (cantos), igual o resto do carimbo. */
+  vertical: boolean;
+  /** Alinhamento do texto DENTRO do retangulo reservado (so importa
+   * quando vertical=false) - "right" gruda o texto no canto direito da
+   * faixa horizontal em vez do esquerdo (padrao). */
+  alinhamentoTexto: "left" | "right";
 }
+
+// Espelha POSICOES_RODAPE em backend/app/services/pdf/pdf_writer.py -
+// mesma ordem que os botoes "Anterior"/"Proximo" do ViewerPage navegam.
+// "automatico" + esquerda/direita (parede inteira) + os 4 CANTOS, cada
+// um x dentro/fora.
+export const POSICOES_RODAPE: PosicaoRodape[] = [
+  "automatico",
+  "esquerda_dentro", "esquerda_fora",
+  "direita_dentro", "direita_fora",
+  "cima_esquerda_dentro", "cima_esquerda_fora",
+  "cima_direita_dentro", "cima_direita_fora",
+  "baixo_esquerda_dentro", "baixo_esquerda_fora",
+  "baixo_direita_dentro", "baixo_direita_fora",
+];
+
+export const ROTULO_POSICAO_RODAPE: Record<PosicaoRodape, string> = {
+  automatico: "Automático",
+  esquerda_dentro: "Esquerda (dentro)",
+  esquerda_fora: "Esquerda (fora)",
+  direita_dentro: "Direita (dentro)",
+  direita_fora: "Direita (fora)",
+  cima_esquerda_dentro: "Canto superior esquerdo (dentro)",
+  cima_esquerda_fora: "Canto superior esquerdo (fora)",
+  cima_direita_dentro: "Canto superior direito (dentro)",
+  cima_direita_fora: "Canto superior direito (fora)",
+  baixo_esquerda_dentro: "Canto inferior esquerdo (dentro)",
+  baixo_esquerda_fora: "Canto inferior esquerdo (fora)",
+  baixo_direita_dentro: "Canto inferior direito (dentro)",
+  baixo_direita_fora: "Canto inferior direito (fora)",
+};
 
 export interface ResultadoLayout {
   tamanhoFonte: number;
@@ -165,9 +253,51 @@ export interface ResultadoLayout {
   rodape: RodapePosicionado;
 }
 
-/** Espelha _lado_rodape em backend/app/services/pdf/pdf_writer.py. */
-function ladoRodape(alinhamento: Alinhamento): "esquerda" | "direita" {
-  return alinhamento === "direita" ? "esquerda" : "direita";
+type LadoRodape = "esquerda" | "direita" | "cima_esquerda" | "cima_direita" | "baixo_esquerda" | "baixo_direita";
+
+/** Separa "posicaoRodape" (ex: "cima_direita_fora") em lado (ex:
+ * "cima_direita") e dentro/fora - so a ULTIMA palavra decide dentro/fora,
+ * o resto e o lado (que pode ter 1 ou 2 palavras). Espelha _lado_e_dentro
+ * em backend/app/services/pdf/pdf_writer.py. */
+function ladoEDentro(posicaoRodape: Exclude<PosicaoRodape, "automatico">): { lado: LadoRodape; dentro: boolean } {
+  const ultimoTraco = posicaoRodape.lastIndexOf("_");
+  return {
+    lado: posicaoRodape.slice(0, ultimoTraco) as LadoRodape,
+    dentro: posicaoRodape.slice(ultimoTraco + 1) === "dentro",
+  };
+}
+
+/** Espelha _retangulo_rodape em backend/app/services/pdf/pdf_writer.py -
+ * esquerda/direita reservam uma faixa fina que percorre toda a ALTURA da
+ * caixa (texto vertical). Os 4 cantos reservam uma faixa fina que
+ * percorre toda a LARGURA (texto horizontal, igual esquerda/direita so
+ * que no eixo horizontal), alinhando o texto pra esquerda ou direita
+ * dentro dela pra ele ficar colado num canto especifico. */
+function retanguloRodape(
+  caixaLargura: number,
+  caixaAltura: number,
+  lado: LadoRodape,
+  dentro: boolean
+): { x: number; y: number; largura: number; altura: number; vertical: boolean; alinhamentoTexto: "left" | "right" } {
+  if (lado === "esquerda") {
+    const x = dentro ? ESPACO_RODAPE_BORDA : -ESPACO_RODAPE_BORDA - ALTURA_RODAPE;
+    return { x, y: 0, largura: ALTURA_RODAPE, altura: caixaAltura, vertical: true, alinhamentoTexto: "left" };
+  }
+  if (lado === "direita") {
+    const x = dentro ? caixaLargura - ALTURA_RODAPE - ESPACO_RODAPE_BORDA : caixaLargura + ESPACO_RODAPE_BORDA;
+    return { x, y: 0, largura: ALTURA_RODAPE, altura: caixaAltura, vertical: true, alinhamentoTexto: "left" };
+  }
+
+  const noTopo = lado.startsWith("cima");
+  const alinhamentoTexto: "left" | "right" = lado.endsWith("direita") ? "right" : "left";
+  const y = noTopo
+    ? dentro
+      ? ESPACO_RODAPE_BORDA
+      : -ESPACO_RODAPE_BORDA - ALTURA_RODAPE
+    : dentro
+      ? caixaAltura - ALTURA_RODAPE - ESPACO_RODAPE_BORDA
+      : caixaAltura + ESPACO_RODAPE_BORDA;
+  return { x: 0, y, largura: caixaLargura, altura: ALTURA_RODAPE, vertical: false, alinhamentoTexto };
 }
 
 function horarioAtualFormatado(): string {
@@ -176,7 +306,7 @@ function horarioAtualFormatado(): string {
   const mm = String(agora.getMonth() + 1).padStart(2, "0");
   const hh = String(agora.getHours()).padStart(2, "0");
   const min = String(agora.getMinutes()).padStart(2, "0");
-  return `${dd}/${mm}/${agora.getFullYear()} ${hh}:${min}`;
+  return `${dd}/${mm}/${anoAbreviado(agora.getFullYear())} ${hh}:${min}`;
 }
 
 /** Espelha _desenhar_rodape_data_gravacao em
@@ -185,27 +315,35 @@ function horarioAtualFormatado(): string {
  * (antes so o conteudo do carimbo aparecia na previa instantanea). O
  * horario mostrado aqui e o horario atual do navegador - uma
  * aproximacao, ja que o horario real so e fixado no momento em que
- * "Gravar carimbo" e clicado no backend. */
+ * "Gravar carimbo" e clicado no backend.
+ *
+ * "automatico" mantem o comportamento historico (parede oposta ao
+ * alinhamento do conteudo, por dentro se couber senao por fora).
+ * Qualquer outra posicao (ex: "cima_direita_fora") e desenhada
+ * exatamente ali, sem checar espaco - o usuario navega com "Anterior"/
+ * "Proximo" e ve o resultado na propria previa. */
 function calcularRodape(
   caixaLargura: number,
   caixaAltura: number,
   alinhamento: Alinhamento,
   espacoEsquerda: number,
-  espacoDireita: number
+  espacoDireita: number,
+  posicaoRodape: PosicaoRodape
 ): RodapePosicionado {
   const texto = `Impresso em ${horarioAtualFormatado()}`;
-  const lado = ladoRodape(alinhamento);
-  const espacoDisponivel = lado === "esquerda" ? espacoEsquerda : espacoDireita;
-  const espacoNecessario = ALTURA_RODAPE + FOLGA_MINIMA_RODAPE;
 
-  let x: number;
-  if (espacoDisponivel >= espacoNecessario) {
-    x = lado === "esquerda" ? ESPACO_RODAPE_BORDA : caixaLargura - ALTURA_RODAPE - ESPACO_RODAPE_BORDA;
+  let lado: LadoRodape;
+  let dentro: boolean;
+  if (posicaoRodape !== "automatico") {
+    ({ lado, dentro } = ladoEDentro(posicaoRodape));
   } else {
-    x = lado === "esquerda" ? -ESPACO_RODAPE_BORDA - ALTURA_RODAPE : caixaLargura + ESPACO_RODAPE_BORDA;
+    lado = alinhamento === "direita" ? "esquerda" : "direita";
+    const espacoDisponivel = lado === "esquerda" ? espacoEsquerda : espacoDireita;
+    dentro = espacoDisponivel >= ALTURA_RODAPE + FOLGA_MINIMA_RODAPE;
   }
 
-  return { texto, x, y: 0, largura: ALTURA_RODAPE, altura: caixaAltura };
+  const { x, y, largura, altura, vertical, alinhamentoTexto } = retanguloRodape(caixaLargura, caixaAltura, lado, dentro);
+  return { texto, x, y, largura, altura, vertical, alinhamentoTexto };
 }
 
 /** `caixaLargura`/`caixaAltura` em pixels (o tamanho real da caixa
@@ -220,14 +358,15 @@ function calcularRodape(
  * (ficava menor do que realmente cabia, sobrando espaco vazio na caixa
  * quando o usuario a diminuia). */
 export function calcularLayoutCarimbo(
-  textos: string[],
+  partes: ParteCampo[],
   caixaLargura: number,
   caixaAltura: number,
-  alinhamento: Alinhamento = "esquerda"
+  alinhamento: Alinhamento = "esquerda",
+  posicaoRodape: PosicaoRodape = "automatico"
 ): ResultadoLayout {
   let tamanhoFonte = TAMANHO_FONTE_MINIMO;
   let { colunas: colunasDeIndices, larguras: largurasColunas } = testarEncaixe(
-    textos,
+    partes,
     caixaLargura,
     caixaAltura,
     tamanhoFonte
@@ -237,7 +376,7 @@ export function calcularLayoutCarimbo(
   let alto = Math.max(caixaAltura, TAMANHO_FONTE_MINIMO);
   for (let tentativa = 0; tentativa < TENTATIVAS_BUSCA_FONTE; tentativa++) {
     const meio = (baixo + alto) / 2;
-    const resultado = testarEncaixe(textos, caixaLargura, caixaAltura, meio);
+    const resultado = testarEncaixe(partes, caixaLargura, caixaAltura, meio);
     if (resultado.cabe) {
       tamanhoFonte = meio;
       colunasDeIndices = resultado.colunas;
@@ -249,27 +388,36 @@ export function calcularLayoutCarimbo(
   }
 
   const alturaLinha = tamanhoFonte * ESPACAMENTO_ENTRE_LINHAS;
-  const larguraUsada = largurasColunas.reduce((total, largura) => total + largura, 0);
+  const larguraUsada = larguraTotalColunas(largurasColunas);
   const offsetX = offsetAlinhamento(alinhamento, caixaLargura, larguraUsada);
 
-  const campos: CampoPosicionado[] = new Array(textos.length);
+  const campos: CampoPosicionado[] = new Array(partes.length);
   let x = offsetX;
   colunasDeIndices.forEach((coluna, indiceColuna) => {
     const largura = largurasColunas[indiceColuna];
     coluna.forEach((indice, linha) => {
-      campos[indice] = { texto: textos[indice], x, y: linha * alturaLinha, largura, altura: alturaLinha };
+      campos[indice] = {
+        rotulo: partes[indice].rotulo,
+        valor: partes[indice].valor,
+        x,
+        y: linha * alturaLinha,
+        largura,
+        altura: alturaLinha,
+        tamanhoFonte,
+        tamanhoFonteRotulo: tamanhoFonte * FRACAO_FONTE_ROTULO,
+      };
     });
-    x += largura;
+    x += largura + ESPACO_ENTRE_COLUNAS;
   });
 
   const espacoEsquerda = offsetX;
   const espacoDireita = Math.max(0, caixaLargura - offsetX - larguraUsada);
-  const rodape = calcularRodape(caixaLargura, caixaAltura, alinhamento, espacoEsquerda, espacoDireita);
+  const rodape = calcularRodape(caixaLargura, caixaAltura, alinhamento, espacoEsquerda, espacoDireita, posicaoRodape);
 
   return { tamanhoFonte, campos, rodape };
 }
 
-export function camposDoDesenho(desenho: Desenho): string[] {
+export function camposDoDesenho(desenho: Desenho): ParteCampo[] {
   const valores = valoresDoDesenho(desenho);
-  return CAMPOS_TEMPLATE.map((campo) => textoDoCampo(campo, valores));
+  return CAMPOS_TEMPLATE.map((campo) => partesDoCampo(campo, valores));
 }

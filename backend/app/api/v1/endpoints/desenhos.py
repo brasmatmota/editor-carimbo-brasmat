@@ -151,6 +151,7 @@ def salvar_layout(
     layout.rotacao = entrada.rotacao
     layout.alinhamento = entrada.alinhamento
     layout.fundo_branco = entrada.fundo_branco
+    layout.posicao_rodape = entrada.posicao_rodape
 
     db.commit()
     db.refresh(layout)
@@ -199,6 +200,7 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
             rotacao=layout_parecido.rotacao,
             alinhamento=layout_parecido.alinhamento,
             fundo_branco=layout_parecido.fundo_branco,
+            posicao_rodape=layout_parecido.posicao_rodape,
         )
 
     try:
@@ -220,6 +222,7 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
         rotacao=0.0,
         alinhamento="esquerda",
         fundo_branco=False,
+        posicao_rodape="automatico",
     )
 
 
@@ -265,10 +268,12 @@ def _data_entrega_no_carimbo(desenho: Desenho) -> date | None:
 
 def _formatar_entrega(desenho: Desenho) -> str:
     """Formata a data de entrega (ja antecipada) no padrao brasileiro
-    (DD/MM/AAAA) para exibicao no carimbo."""
+    com ano abreviado (DD/MM/AA, ex: "04/09/26") para exibicao no
+    carimbo - ganha espaco/legibilidade (pedido do Natan, 2026-08-13),
+    regra que vale pra qualquer ano, nao so 2026."""
     data_no_carimbo = _data_entrega_no_carimbo(desenho)
     if data_no_carimbo is not None:
-        return data_no_carimbo.strftime("%d/%m/%Y")
+        return data_no_carimbo.strftime("%d/%m/%y")
     return desenho.entrega or ""
 
 
@@ -380,6 +385,7 @@ def previsualizar_carimbo(
         "rotacao": entrada.rotacao,
         "alinhamento": entrada.alinhamento,
         "fundo_branco": entrada.fundo_branco,
+        "posicao_rodape": entrada.posicao_rodape,
     }
     conteudo_previa = gravar_carimbo(
         conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
@@ -412,6 +418,7 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
         "rotacao": layout.rotacao,
         "alinhamento": layout.alinhamento,
         "fundo_branco": layout.fundo_branco,
+        "posicao_rodape": layout.posicao_rodape,
     }
 
     # Regrava sempre a partir do PDF original (nunca do ultimo gerado) e
@@ -549,6 +556,7 @@ def gravar_marcacoes_desenho(desenho_id: int, db: Session = Depends(get_db)) -> 
             "rotacao": layout.rotacao,
             "alinhamento": layout.alinhamento,
             "fundo_branco": layout.fundo_branco,
+            "posicao_rodape": layout.posicao_rodape,
         }
         conteudo_saida = gravar_carimbo(
             conteudo_saida, template_padrao(), _valores_do_desenho(desenho), posicao

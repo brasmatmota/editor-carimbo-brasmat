@@ -76,7 +76,7 @@ def template_padrao() -> TemplateCarimbo:
         ("pedido", "PED"),
         ("quantidade", "QTD"),
         ("cliente", "CLIENTE"),
-        ("entrega", "DATA ENTREGA"),
+        ("entrega", "ENTREGA"),
     ]
 
     return TemplateCarimbo(

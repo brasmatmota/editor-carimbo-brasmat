@@ -30,6 +30,7 @@ type Arraste =
   | { tipo: "girar"; clienteXInicial: number; clienteYInicial: number; valorInicial: CaixaRelativa };
 
 const TAMANHO_MINIMO = 0.03;
+const TENTATIVAS_BUSCA_REDIMENSIONAR = 30;
 
 const ALCAS = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
 
@@ -40,6 +41,41 @@ function limitar(valor: number, minimo: number, maximo: number): number {
 function normalizarAngulo(graus: number): number {
   const resultado = graus % 360;
   return resultado < 0 ? resultado + 360 : resultado;
+}
+
+/** Meia-largura/meia-altura da caixa ENVOLVENTE (axis-aligned) do
+ * retangulo largura x altura girado `rotacao` graus em torno do proprio
+ * centro - formula classica de AABB de retangulo rotacionado. Girada,
+ * a caixa ocupa mais espaco na tela do que largura x altura sozinhas
+ * (exceto em 0/90/180/270 exatos) - usada pra limitar arrastar/
+ * redimensionar pelo espaco que a caixa REALMENTE ocupa, nao pelas
+ * dimensoes cruas (pre-rotacao) guardadas em `value`.
+ */
+function envolvente(largura: number, altura: number, rotacao: number): { meiaLargura: number; meiaAltura: number } {
+  const anguloRad = (rotacao * Math.PI) / 180;
+  const cosA = Math.abs(Math.cos(anguloRad));
+  const sinA = Math.abs(Math.sin(anguloRad));
+  return {
+    meiaLargura: (largura * cosA + altura * sinA) / 2,
+    meiaAltura: (largura * sinA + altura * cosA) / 2,
+  };
+}
+
+// Folga pra tolerar erro de ponto flutuante na busca binaria de
+// `redimensionar` - sem isso, um resultado "cabe exatamente" podia
+// oscilar entre cabe/nao-cabe entre chamadas por causa de arredondamento.
+const FOLGA_ENVOLVENTE = 1e-6;
+
+function dentroDaPagina(caixa: CaixaRelativa): boolean {
+  const { meiaLargura, meiaAltura } = envolvente(caixa.largura, caixa.altura, caixa.rotacao);
+  const centroX = caixa.x + caixa.largura / 2;
+  const centroY = caixa.y + caixa.altura / 2;
+  return (
+    centroX - meiaLargura >= -FOLGA_ENVOLVENTE &&
+    centroX + meiaLargura <= 1 + FOLGA_ENVOLVENTE &&
+    centroY - meiaAltura >= -FOLGA_ENVOLVENTE &&
+    centroY + meiaAltura <= 1 + FOLGA_ENVOLVENTE
+  );
 }
 
 /**
@@ -68,9 +104,17 @@ export function EditableBox({ value, onChange, onCommit, containerRef }: Editabl
         const dx = dxPixels / rect.width;
         const dy = dyPixels / rect.height;
         const { x, y, largura, altura, rotacao } = arraste.valorInicial;
+        // Limita pelo CENTRO da caixa + meia-largura/meia-altura da
+        // envolvente rotacionada (nao mais x/largura crus) - senao, uma
+        // caixa girada travava bem antes da borda real da pagina, com
+        // largura/altura originais (pre-rotacao) sobrando como uma
+        // margem "fantasma" que nao corresponde ao que aparece na tela.
+        const { meiaLargura, meiaAltura } = envolvente(largura, altura, rotacao);
+        const centroX = limitar(x + largura / 2 + dx, meiaLargura, 1 - meiaLargura);
+        const centroY = limitar(y + altura / 2 + dy, meiaAltura, 1 - meiaAltura);
         onChange({
-          x: limitar(x + dx, 0, 1 - largura),
-          y: limitar(y + dy, 0, 1 - altura),
+          x: centroX - largura / 2,
+          y: centroY - altura / 2,
           largura,
           altura,
           rotacao,
@@ -204,32 +248,60 @@ export function EditableBox({ value, onChange, onCommit, containerRef }: Editabl
   );
 }
 
+/** Aplica a variacao de arrasto (dx/dy, ja no eixo LOCAL da caixa - ver
+ * aoMover) a alca escolhida, sem se preocupar com limite de pagina - so
+ * o minimo de tamanho. `redimensionar` usa isso pra testar candidatos
+ * na busca binaria abaixo. */
+function calcularNovoTamanho(inicial: CaixaRelativa, alca: string, dx: number, dy: number): CaixaRelativa {
+  let { x, y, largura, altura } = inicial;
+
+  if (alca.includes("e")) {
+    largura = Math.max(inicial.largura + dx, TAMANHO_MINIMO);
+  }
+  if (alca.includes("w")) {
+    const novaLargura = Math.max(inicial.largura - dx, TAMANHO_MINIMO);
+    x = inicial.x + inicial.largura - novaLargura;
+    largura = novaLargura;
+  }
+  if (alca.includes("s")) {
+    altura = Math.max(inicial.altura + dy, TAMANHO_MINIMO);
+  }
+  if (alca.includes("n")) {
+    const novaAltura = Math.max(inicial.altura - dy, TAMANHO_MINIMO);
+    y = inicial.y + inicial.altura - novaAltura;
+    altura = novaAltura;
+  }
+
+  return { x, y, largura, altura, rotacao: inicial.rotacao };
+}
+
 function redimensionar(
   inicial: CaixaRelativa,
   alca: string,
   dx: number,
   dy: number
 ): CaixaRelativa {
-  let { x, y, largura, altura } = inicial;
+  const bruto = calcularNovoTamanho(inicial, alca, dx, dy);
+  if (dentroDaPagina(bruto)) return bruto;
 
-  if (alca.includes("e")) {
-    largura = limitar(inicial.largura + dx, TAMANHO_MINIMO, 1 - inicial.x);
+  // Girada, crescer pode fazer a caixa (ja rotacionada) ultrapassar a
+  // borda da pagina numa combinacao alca+angulo dificil de resolver com
+  // uma formula fechada (8 alcas x qualquer angulo de 0-360) - busca
+  // binaria pelo maior fator do arrasto que ainda cabe, mesma tecnica
+  // usada pra achar o tamanho de fonte do carimbo no backend (ver
+  // _organizar_em_colunas em pdf_writer.py). Comeca de fator 0 (= caixa
+  // inicial, que ja cabia antes do arrasto comecar).
+  let baixo = 0;
+  let alto = 1;
+  for (let tentativa = 0; tentativa < TENTATIVAS_BUSCA_REDIMENSIONAR; tentativa++) {
+    const meio = (baixo + alto) / 2;
+    if (dentroDaPagina(calcularNovoTamanho(inicial, alca, dx * meio, dy * meio))) {
+      baixo = meio;
+    } else {
+      alto = meio;
+    }
   }
-  if (alca.includes("w")) {
-    const novaLargura = limitar(inicial.largura - dx, TAMANHO_MINIMO, inicial.x + inicial.largura);
-    x = inicial.x + inicial.largura - novaLargura;
-    largura = novaLargura;
-  }
-  if (alca.includes("s")) {
-    altura = limitar(inicial.altura + dy, TAMANHO_MINIMO, 1 - inicial.y);
-  }
-  if (alca.includes("n")) {
-    const novaAltura = limitar(inicial.altura - dy, TAMANHO_MINIMO, inicial.y + inicial.altura);
-    y = inicial.y + inicial.altura - novaAltura;
-    altura = novaAltura;
-  }
-
-  return { x, y, largura, altura, rotacao: inicial.rotacao };
+  return calcularNovoTamanho(inicial, alca, dx * baixo, dy * baixo);
 }
 
 const ESPESSURA_ALCA = 10;

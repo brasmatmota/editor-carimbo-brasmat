@@ -42,6 +42,14 @@ class Layout(Base):
     # (ex: uma legenda antiga). False (padrao) mantem o comportamento
     # historico: caixa transparente, so a borda tracejada e desenhada.
     fundo_branco: Mapped[bool] = mapped_column(default=False)
+    # Posicao da legenda "Impresso em" - "automatico" ou uma das 4
+    # paredes x dentro/fora, ver POSICOES_RODAPE em
+    # app/services/pdf/pdf_writer.py (ex: "cima_fora"). "automatico"
+    # (padrao, preserva o comportamento historico) deixa o backend
+    # escolher a parede oposta ao alinhamento do conteudo, por dentro se
+    # couber senao por fora - as demais posicoes sao fixas, escolhidas
+    # pelo usuario navegando com "Anterior"/"Proximo" no ViewerPage.
+    posicao_rodape: Mapped[str] = mapped_column(String, default="automatico")
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),

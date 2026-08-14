@@ -55,6 +55,20 @@ export interface Desenho {
 }
 
 export type Alinhamento = "esquerda" | "centro" | "direita";
+export type PosicaoRodape =
+  | "automatico"
+  | "esquerda_dentro"
+  | "esquerda_fora"
+  | "direita_dentro"
+  | "direita_fora"
+  | "cima_esquerda_dentro"
+  | "cima_esquerda_fora"
+  | "cima_direita_dentro"
+  | "cima_direita_fora"
+  | "baixo_esquerda_dentro"
+  | "baixo_esquerda_fora"
+  | "baixo_direita_dentro"
+  | "baixo_direita_fora";
 
 /** Espelha LayoutRead (backend/app/schemas/layout.py). */
 export interface Layout {
@@ -72,6 +86,9 @@ export interface Layout {
   /** Se true, pinta o interior da caixa de branco solido (cobre o
    * desenho original ali embaixo) antes de escrever os campos. */
   fundo_branco: boolean;
+  /** Lado da legenda "Impresso em" - "automatico" deixa o backend
+   * escolher a parede oposta ao alinhamento do conteudo. */
+  posicao_rodape: PosicaoRodape;
 }
 
 /** Espelha SugestaoPosicao (backend/app/schemas/layout.py) - devolvida
@@ -86,6 +103,7 @@ export interface SugestaoPosicao {
   rotacao: number;
   alinhamento: Alinhamento;
   fundo_branco: boolean;
+  posicao_rodape: PosicaoRodape;
   /** "parecido" = reaproveitado de outro desenho com o mesmo codigo;
    * "visao" = maior area livre encontrada via visao computacional. */
   origem: "parecido" | "visao";

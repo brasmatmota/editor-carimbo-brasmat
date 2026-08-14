@@ -67,7 +67,41 @@ _BORDA_TRACEJADA = "[3 3] 0"
 # "espacamento simples" ingenuo de 1.2x) - 1.75x da uma folga pequena
 # de seguranca em cima disso.
 _ESPACAMENTO_ENTRE_LINHAS = 1.75
-_TAMANHO_FONTE_RODAPE = 5.0
+# Espaco extra ENTRE colunas (alem da margem de cada campo - ver
+# _MARGEM_INTERNA_PONTOS) - sem isso (Natan, 2026-08-13), o campo de uma
+# coluna podia encostar/emendar visualmente no texto da coluna vizinha,
+# especialmente depois da margem de seguranca do texto ter sido apertada.
+_ESPACO_ENTRE_COLUNAS_PONTOS = 3.0
+# Rotulo (ex: "CÓD") desenhado menor que o valor (ex: "CF058254 V") - a
+# informacao que importa de verdade fica maior/mais legivel, e o
+# rotulo (so contexto) ocupa menos espaco (pedido do Natan, 2026-08-13).
+_FRACAO_FONTE_ROTULO = 0.72
+# Ascender da Helvetica (fracao do tamanho da fonte) - usado pra alinhar
+# a linha de base do rotulo (fonte menor) com a do valor (fonte maior)
+# quando os dois sao desenhados lado a lado (ver _desenhar_rotulo_e_valor).
+_ASCENDER_HELV = fitz.Font("helv").ascender
+# Margem de seguranca (5%) usada so na ESTIMATIVA de largura de coluna
+# (_largura_necessaria, que decide o tamanho de fonte candidato durante
+# a busca binaria em _organizar_em_colunas - nao precisa ser exata, so
+# "boa o suficiente" pra escolher um tamanho razoavel). O retangulo de
+# desenho de verdade de cada campo (rotulo+valor, ver
+# _medir_rotulo_e_valor/_largura_real_necessaria) NAO usa mais essa
+# folga - usa uma busca real (insert_textbox como juiz), porque a
+# divergencia entre essa estimativa e o que insert_textbox precisa de
+# verdade pode ser bem maior que 5% pra texto acentuado (confirmado
+# empiricamente, ver _cabe_em_uma_linha) e nao da pra cobrir isso com
+# uma folga fixa. A quebra de linha do proprio insert_textbox pode divergir um
+# pouco da estimativa de get_text_length - sem essa folga, um campo
+# justo demais quebra no meio da palavra em vez de so encolher. Era 10%
+# (Natan, 2026-08-13: a fonte encolhia bem antes da borda tracejada
+# chegar perto do fim do texto, sobrando uma folga visivel sem
+# necessidade), depois 3% (curta demais pra duas medidas somadas -
+# rotulo+valor -, chegou a fazer o texto de uma coluna emendar no da
+# coluna vizinha) - 5% e o meio-termo.
+_MARGEM_SEGURANCA_TEXTO = 0.95
+# Aumentado de 5.0 pra 7.0 (pedido do Natan, 2026-08-13): 5pt nao ficava
+# legivel no desenho impresso.
+_TAMANHO_FONTE_RODAPE = 7.0
 _ESPACO_RODAPE_BORDA_PONTOS = 1.5
 _ALTURA_RODAPE_PONTOS = _TAMANHO_FONTE_RODAPE * _ESPACAMENTO_ENTRE_LINHAS
 # Margem de seguranca alem da largura do proprio rodape, pra nao colar
@@ -145,20 +179,21 @@ def gravar_carimbo(
             morph=morph,
         )
 
-        textos = [_texto_do_campo(campo, valores) for campo in template.campos]
+        partes = [_partes_do_campo(campo, valores) for campo in template.campos]
         alinhamento = posicao.get("alinhamento") or "esquerda"
         tamanho_fonte, retangulos_locais, espaco_esquerda, espaco_direita = _organizar_em_colunas(
-            textos, caixa_largura, caixa_altura, alinhamento
+            partes, caixa_largura, caixa_altura, alinhamento
         )
         alinhamento_texto = _ALINHAMENTO_TEXTO.get(alinhamento, fitz.TEXT_ALIGN_LEFT)
 
-        for texto, retangulo_local in zip(textos, retangulos_locais):
+        for (rotulo, valor), retangulo_local in zip(partes, retangulos_locais):
             campo_rect = retangulo_local + (caixa_x0, caixa_y0, caixa_x0, caixa_y0)
-            _desenhar_campo(shape, pagina, texto, campo_rect, tamanho_fonte, morph, alinhamento_texto)
+            _desenhar_campo(shape, pagina, rotulo, valor, campo_rect, tamanho_fonte, morph, alinhamento_texto)
 
+        posicao_rodape = posicao.get("posicao_rodape") or "automatico"
         _desenhar_rodape_data_gravacao(
             shape, pagina, caixa_x0, caixa_y0, caixa_largura, caixa_altura, morph,
-            alinhamento, espaco_esquerda, espaco_direita,
+            alinhamento, espaco_esquerda, espaco_direita, posicao_rodape,
         )
 
         shape.commit()
@@ -220,17 +255,27 @@ def gravar_marcacoes(conteudo_pdf_entrada: bytes, marcacoes: list[MarcacaoDesenh
         documento.close()
 
 
-def _texto_do_campo(campo, valores: dict[str, str]) -> str:
-    valor = valores.get(campo.chave, "")
-    return f"{campo.rotulo}: {valor}" if valor else campo.rotulo
+def _partes_do_campo(campo, valores: dict[str, str]) -> tuple[str, str]:
+    """(rotulo, valor) do campo - valor pode vir vazio (campo sem
+    informacao ainda), rotulo sempre presente. Mantidos separados (em
+    vez de uma unica string "ROTULO: valor") porque sao desenhados em
+    tamanhos de fonte diferentes - ver _FRACAO_FONTE_ROTULO."""
+    return campo.rotulo, valores.get(campo.chave, "")
 
 
-def _largura_necessaria(texto: str, tamanho_fonte: float) -> float:
-    # Margem de seguranca (10%): a quebra de linha do proprio insert_textbox
-    # pode divergir por uma fracao de ponto da estimativa de
-    # get_text_length - sem essa folga, um campo justo demais quebra no
-    # meio da palavra em vez de so encolher.
-    largura_texto = fitz.get_text_length(texto, fontname="helv", fontsize=tamanho_fonte) / 0.9
+def _largura_necessaria(rotulo: str, valor: str, tamanho_fonte: float) -> float:
+    """Estimativa RAPIDA de quanto espaco o campo precisa - usada so pra
+    escolher o tamanho de fonte candidato durante a busca binaria em
+    _organizar_em_colunas (ver _MARGEM_SEGURANCA_TEXTO). O desenho de
+    verdade de cada campo mede a largura real via
+    _medir_rotulo_e_valor/_largura_real_necessaria, nao esta estimativa."""
+    if valor:
+        tamanho_rotulo = tamanho_fonte * _FRACAO_FONTE_ROTULO
+        largura_rotulo = fitz.get_text_length(f"{rotulo}: ", fontname="helv", fontsize=tamanho_rotulo)
+        largura_valor = fitz.get_text_length(valor, fontname="helv", fontsize=tamanho_fonte)
+        largura_texto = (largura_rotulo + largura_valor) / _MARGEM_SEGURANCA_TEXTO
+    else:
+        largura_texto = fitz.get_text_length(rotulo, fontname="helv", fontsize=tamanho_fonte) / _MARGEM_SEGURANCA_TEXTO
     return largura_texto + _MARGEM_INTERNA_PONTOS * 2
 
 
@@ -262,26 +307,33 @@ def _offset_alinhamento(alinhamento: str, caixa_largura: float, largura_usada: f
     return 0.0
 
 
+def _largura_total_colunas(larguras: list[float]) -> float:
+    """Soma das larguras das colunas + o espaco extra ENTRE elas (ver
+    _ESPACO_ENTRE_COLUNAS_PONTOS) - n colunas tem (n-1) "gaps" entre si."""
+    return sum(larguras) + _ESPACO_ENTRE_COLUNAS_PONTOS * max(0, len(larguras) - 1)
+
+
 def _testar_encaixe(
-    textos: list[str], caixa_largura: float, caixa_altura: float, tamanho_fonte: float
+    partes: list[tuple[str, str]], caixa_largura: float, caixa_altura: float, tamanho_fonte: float
 ) -> tuple[list[list[int]], list[float], bool]:
     """Para um tamanho de fonte candidato: quantas linhas cabem por
     coluna (altura), como os campos se agrupam em colunas dado isso, a
     largura que cada coluna precisa (a do campo mais largo dela) - e se
-    a soma das colunas cabe na largura da caixa. Usado por
-    `_organizar_em_colunas` pra buscar o maior tamanho que ainda cabe.
+    a soma das colunas (+ o espaco entre elas) cabe na largura da caixa.
+    Usado por `_organizar_em_colunas` pra buscar o maior tamanho que
+    ainda cabe.
     """
     altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
     linhas_por_coluna = max(1, int(caixa_altura // altura_linha))
-    colunas = _agrupar_em_colunas(len(textos), linhas_por_coluna)
+    colunas = _agrupar_em_colunas(len(partes), linhas_por_coluna)
     larguras = [
-        max(_largura_necessaria(textos[indice], tamanho_fonte) for indice in coluna) for coluna in colunas
+        max(_largura_necessaria(*partes[indice], tamanho_fonte) for indice in coluna) for coluna in colunas
     ]
-    return colunas, larguras, sum(larguras) <= caixa_largura
+    return colunas, larguras, _largura_total_colunas(larguras) <= caixa_largura
 
 
 def _organizar_em_colunas(
-    textos: list[str], caixa_largura: float, caixa_altura: float, alinhamento: str
+    partes: list[tuple[str, str]], caixa_largura: float, caixa_altura: float, alinhamento: str
 ) -> tuple[float, list["fitz.Rect"], float, float]:
     """Decide o tamanho de fonte (uniforme, pra manter a cara de carimbo)
     e a posicao de cada campo, preenchendo colunas de cima pra baixo e
@@ -307,7 +359,7 @@ def _organizar_em_colunas(
     caixa.
     """
     tamanho_fonte = _TAMANHO_FONTE_MINIMO
-    colunas_de_indices, larguras_colunas, _ = _testar_encaixe(textos, caixa_largura, caixa_altura, tamanho_fonte)
+    colunas_de_indices, larguras_colunas, _ = _testar_encaixe(partes, caixa_largura, caixa_altura, tamanho_fonte)
 
     # A altura da caixa e um teto seguro pro maior tamanho de fonte
     # plausivel (uma fonte maior que a caixa inteira nunca vai caber) -
@@ -317,7 +369,7 @@ def _organizar_em_colunas(
     baixo, alto = _TAMANHO_FONTE_MINIMO, max(caixa_altura, _TAMANHO_FONTE_MINIMO)
     for _ in range(_MAX_TENTATIVAS_ENCAIXE):
         meio = (baixo + alto) / 2
-        colunas_teste, larguras_teste, cabe = _testar_encaixe(textos, caixa_largura, caixa_altura, meio)
+        colunas_teste, larguras_teste, cabe = _testar_encaixe(partes, caixa_largura, caixa_altura, meio)
         if cabe:
             tamanho_fonte, colunas_de_indices, larguras_colunas = meio, colunas_teste, larguras_teste
             baixo = meio
@@ -325,26 +377,226 @@ def _organizar_em_colunas(
             alto = meio
 
     altura_linha = tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS
-    largura_usada = sum(larguras_colunas)
+    largura_usada = _largura_total_colunas(larguras_colunas)
     offset_x = _offset_alinhamento(alinhamento, caixa_largura, largura_usada)
 
-    retangulos: list["fitz.Rect | None"] = [None] * len(textos)
+    retangulos: list["fitz.Rect | None"] = [None] * len(partes)
     x = offset_x
     for coluna, largura_coluna in zip(colunas_de_indices, larguras_colunas):
         for linha, indice in enumerate(coluna):
             y = linha * altura_linha
             retangulos[indice] = fitz.Rect(x, y, x + largura_coluna, y + altura_linha)
-        x += largura_coluna
+        x += largura_coluna + _ESPACO_ENTRE_COLUNAS_PONTOS
 
     espaco_esquerda = offset_x
     espaco_direita = max(0.0, caixa_largura - offset_x - largura_usada)
     return tamanho_fonte, retangulos, espaco_esquerda, espaco_direita
 
 
+def _inserir_texto_simples(
+    shape: "fitz.Shape",
+    pagina: "fitz.Page",
+    area_texto: "fitz.Rect",
+    area_texto_pagina: "fitz.Rect",
+    texto: str,
+    tamanho_fonte: float,
+    rotacao_texto: int,
+    morph: "tuple[fitz.Point, fitz.Matrix] | None",
+    alinhamento_texto: int,
+) -> None:
+    """Campo sem valor (so o rotulo, ex: "CLIENTE" quando nao ha
+    cliente) - desenhado inteiro no tamanho normal, sem a divisao
+    rotulo-pequeno/valor-grande de _desenhar_rotulo_e_valor (nao faz
+    sentido encolher um rotulo que e a UNICA informacao do campo).
+
+    Testa antes com `_cabe_em_uma_linha` (nao so a estimativa de
+    get_text_length, que pode divergir bastante do que o insert_textbox
+    de verdade precisa quando o texto tem acento) e so desenha (no Shape
+    de verdade) DEPOIS de achar um tamanho confirmado - mesmo motivo de
+    _desenhar_campo separar medir/testar de desenhar: uma tentativa
+    fracassada dentro do Shape de verdade fica na fila ate o commit()
+    final tambem.
+    """
+    while tamanho_fonte > _TAMANHO_FONTE_MINIMO and not _cabe_em_uma_linha(
+        pagina, texto, tamanho_fonte, area_texto.width, area_texto.height
+    ):
+        tamanho_fonte = max(tamanho_fonte * 0.85, _TAMANHO_FONTE_MINIMO)
+
+    shape.insert_textbox(
+        area_texto_pagina,
+        texto,
+        fontsize=tamanho_fonte,
+        fontname="helv",
+        align=alinhamento_texto,
+        rotate=rotacao_texto,
+        morph=morph,
+    )
+
+
+def _cabe_em_uma_linha(pagina: "fitz.Page", texto: str, tamanho_fonte: float, largura: float, altura: float) -> bool:
+    """Testa se `texto` cabe numa linha so dentro de largura x altura, no
+    tamanho de fonte dado - usando o proprio insert_textbox como
+    "oraculo" (mais confiavel que confiar cegamente na estimativa de
+    get_text_length, que PODE DIVERGIR BASTANTE de quanto o insert_textbox
+    de verdade precisa quando o texto tem caractere acentuado -
+    confirmado empiricamente: p.ex. "CÓD:" pode precisar de ~40-70% A
+    MAIS de largura do que get_text_length estima, dependendo do
+    caractere, enquanto texto so-ASCII bate exatamente com a estimativa).
+
+    A altura testada e limitada a UMA linha (`tamanho_fonte *
+    _ESPACAMENTO_ENTRE_LINHAS`) mesmo que `altura` disponivel seja maior
+    - senao o proprio insert_textbox pode "resolver" um texto largo
+    demais QUEBRANDO em 2+ linhas dentro do espaco vertical sobrando, o
+    que ele considera sucesso (o texto todo coube, so que quebrado) mas
+    pra nos e uma FALHA: os campos do carimbo sao sempre uma linha so -
+    um rotulo/valor quebrado em 2 linhas fica ilegivel e fora do lugar.
+
+    Desenha num Shape DESCARTAVEL (nunca commitado - `shape.commit()`
+    e o unico ponto que escreve de verdade no PDF; um Shape em que
+    commit() nunca e chamado simplesmente nao tem efeito nenhum, vira
+    lixo do Python normal) - por isso e seguro chamar isso quantas vezes
+    for preciso so pra decidir o tamanho, sem arriscar deixar tentativas
+    fracassadas visiveis no resultado final (ver o comentario em
+    _desenhar_campo sobre esse bug ja corrigido uma vez).
+    """
+    altura_uma_linha = min(altura, tamanho_fonte * _ESPACAMENTO_ENTRE_LINHAS)
+    shape_descartavel = pagina.new_shape()
+    rect = fitz.Rect(0, 0, largura, altura_uma_linha)
+    coube = shape_descartavel.insert_textbox(
+        rect, texto, fontsize=tamanho_fonte, fontname="helv", align=fitz.TEXT_ALIGN_LEFT
+    )
+    return coube >= 0
+
+
+_TENTATIVAS_BUSCA_LARGURA_TEXTO = 20
+
+
+def _largura_real_necessaria(pagina: "fitz.Page", texto: str, tamanho_fonte: float, altura_disponivel: float) -> float:
+    """Busca binaria pela MENOR largura em que `texto` realmente cabe
+    numa linha so, no tamanho de fonte dado - usando `_cabe_em_uma_linha`
+    (insert_textbox de verdade) como juiz, em vez de confiar na
+    estimativa de get_text_length com uma folga fixa.
+
+    Por que nao da pra so aumentar a folga de get_text_length e seguir
+    encolhendo a fonte quando nao couber (jeito mais simples, tentado
+    primeiro): a divergencia entre get_text_length e o que insert_textbox
+    precisa de verdade para texto acentuado (ver _cabe_em_uma_linha) e
+    proporcional ao tamanho da fonte (confirmado empiricamente: pra
+    "CÓD:", sempre ~72% a mais de largura do que get_text_length estima,
+    em QUALQUER tamanho de fonte testado, de 6pt a 28pt) - entao encolher
+    a fonte nao resolve, o "buraco" na estimativa encolhe na mesma
+    proporcao e nunca fecha. So medir de verdade (nao estimar) elimina
+    esse problema estruturalmente, pra qualquer caractere/fonte.
+    """
+    baixo = fitz.get_text_length(texto, fontname="helv", fontsize=tamanho_fonte)
+    alto = baixo * 1.5 + 4
+    while not _cabe_em_uma_linha(pagina, texto, tamanho_fonte, alto, altura_disponivel):
+        alto = alto * 1.5 + 4
+
+    for _ in range(_TENTATIVAS_BUSCA_LARGURA_TEXTO):
+        meio = (baixo + alto) / 2
+        if _cabe_em_uma_linha(pagina, texto, tamanho_fonte, meio, altura_disponivel):
+            alto = meio
+        else:
+            baixo = meio
+
+    return alto + 0.5  # pequena folga extra pra nao ficar exatamente no limite
+
+
+def _medir_rotulo_e_valor(
+    pagina: "fitz.Page", texto_rotulo: str, valor: str, tamanho_valor: float, altura_disponivel: float
+) -> tuple[float, float, float]:
+    """(tamanho_rotulo, largura_rotulo, largura_valor) pra um tamanho_valor
+    candidato - larguras JA VERIFICADAS via `_largura_real_necessaria`
+    (nao estimadas), entao o chamador so precisa comparar a SOMA contra
+    a largura da celula pra decidir se cabe. So MEDE, nao desenha nada -
+    ver _desenhar_campo pro motivo.
+    """
+    tamanho_rotulo = tamanho_valor * _FRACAO_FONTE_ROTULO
+    # O rotulo (fonte menor) e desenhado deslocado pra baixo pra alinhar
+    # a linha de base com o valor (ver _desenhar_rotulo_e_valor) - por
+    # isso tem MENOS altura disponivel de verdade do que a linha inteira.
+    altura_rotulo = altura_disponivel - _ASCENDER_HELV * (tamanho_valor - tamanho_rotulo)
+    largura_rotulo = _largura_real_necessaria(pagina, texto_rotulo, tamanho_rotulo, altura_rotulo)
+    largura_valor = _largura_real_necessaria(pagina, valor, tamanho_valor, altura_disponivel)
+    return tamanho_rotulo, largura_rotulo, largura_valor
+
+
+def _desenhar_rotulo_e_valor(
+    shape: "fitz.Shape",
+    pagina: "fitz.Page",
+    area_texto: "fitz.Rect",
+    texto_rotulo: str,
+    valor: str,
+    tamanho_rotulo: float,
+    tamanho_valor: float,
+    largura_rotulo: float,
+    largura_valor: float,
+    rotacao_texto: int,
+    morph: "tuple[fitz.Point, fitz.Matrix] | None",
+    alinhamento_texto: int,
+) -> None:
+    """Desenha "ROTULO: " (fonte menor) seguido de `valor` (fonte maior,
+    a informacao que realmente importa) lado a lado NA MESMA LINHA DE
+    BASE - dois `insert_textbox` (um pra cada tamanho) em vez de um so,
+    ja que PyMuPDF nao mistura tamanhos de fonte numa unica chamada.
+    Recebe os tamanhos/larguras JA DECIDIDOS por `_desenhar_campo` (via
+    _medir_rotulo_e_valor) - so desenha, nao decide nem tenta de novo (ver
+    o comentario em _desenhar_campo sobre por que decidir e desenhar
+    foram propositalmente separados).
+
+    Linha de base alinhada via `_ASCENDER_HELV`: ambos os textos sao
+    top-aligned dentro do proprio retangulo (comportamento padrao do
+    insert_textbox), e o retangulo do rotulo (fonte menor) e deslocado
+    pra baixo o suficiente pra sua linha de base coincidir com a do
+    valor (fonte maior) - senao o rotulo pequeno flutuaria mais alto que
+    o valor, em vez de "sentado" na mesma linha.
+    """
+    largura_total = largura_rotulo + largura_valor
+    # Mesmo mecanismo de _offset_alinhamento, mas posicionando o bloco
+    # rotulo+valor DENTRO da propria celula (que pode ser mais larga que
+    # o texto, ver _organizar_em_colunas) - "esquerda" cola na parede
+    # esquerda da celula, "direita" na direita, "centro" divide a folga.
+    folga = max(0.0, area_texto.width - largura_total)
+    if alinhamento_texto == fitz.TEXT_ALIGN_RIGHT:
+        offset = folga
+    elif alinhamento_texto == fitz.TEXT_ALIGN_CENTER:
+        offset = folga / 2
+    else:
+        offset = 0.0
+
+    baseline_y = area_texto.y0 + tamanho_valor * _ASCENDER_HELV
+    y0_rotulo = baseline_y - tamanho_rotulo * _ASCENDER_HELV
+
+    x0 = area_texto.x0 + offset
+    rect_rotulo = fitz.Rect(x0, y0_rotulo, x0 + largura_rotulo, area_texto.y1)
+    rect_valor = fitz.Rect(x0 + largura_rotulo, area_texto.y0, x0 + largura_total, area_texto.y1)
+
+    shape.insert_textbox(
+        rect_rotulo * pagina.derotation_matrix,
+        texto_rotulo,
+        fontsize=tamanho_rotulo,
+        fontname="helv",
+        rotate=rotacao_texto,
+        morph=morph,
+        align=fitz.TEXT_ALIGN_LEFT,
+    )
+    shape.insert_textbox(
+        rect_valor * pagina.derotation_matrix,
+        valor,
+        fontsize=tamanho_valor,
+        fontname="helv",
+        rotate=rotacao_texto,
+        morph=morph,
+        align=fitz.TEXT_ALIGN_LEFT,
+    )
+
+
 def _desenhar_campo(
     shape: "fitz.Shape",
     pagina: "fitz.Page",
-    texto: str,
+    rotulo: str,
+    valor: str,
     campo_rect: "fitz.Rect",
     tamanho_fonte: float,
     morph: "tuple[fitz.Point, fitz.Matrix] | None",
@@ -366,58 +618,126 @@ def _desenhar_campo(
     # da pagina antes de desenhar (ver comentario em gravar_carimbo).
     # rotate= contrarrota o texto em si, senao ele fica de lado/de cabeca
     # pra baixo quando a pagina tem /Rotate aplicado no visualizador.
-    area_texto_pagina = area_texto * pagina.derotation_matrix
     rotacao_texto = pagina.rotation
 
-    # `align` posiciona o texto DENTRO da propria celula (que tem a
-    # largura do campo mais largo da coluna - ver _organizar_em_colunas):
-    # com "esquerda" cada linha cola na parede esquerda da celula (igual
-    # paragrafo no Word); com "centro"/"direita", cada linha se alinha
-    # pela SUA propria largura de texto dentro da celula - e por isso
-    # linhas mais curtas acompanham as mais longas, em vez de todas
-    # ficarem coladas a esquerda so porque o bloco inteiro foi deslocado
-    # (ver _offset_alinhamento, que desloca o bloco - os dois mecanismos
-    # juntos que fazem o alinhamento funcionar de verdade). Nao encolhe
-    # sozinho: se o texto nao couber (largura OU altura), nao desenha
-    # nada e devolve um numero negativo (o quanto faltou de espaco) -
-    # sem lançar erro. O tamanho da fonte ja foi calculado pra caber
-    # (_organizar_em_colunas mede a largura real de cada campo antes de
-    # posiciona-lo), mas mantem esse ultimo fallback por seguranca (ex:
-    # acentuacao com metrica um pouco diferente do estimado).
-    while tamanho_fonte > _TAMANHO_FONTE_MINIMO:
-        coube = shape.insert_textbox(
-            area_texto_pagina,
-            texto,
-            fontsize=tamanho_fonte,
-            fontname="helv",
-            rotate=rotacao_texto,
-            morph=morph,
-            align=alinhamento_texto,
+    if not valor:
+        _inserir_texto_simples(
+            shape, pagina, area_texto, area_texto * pagina.derotation_matrix, rotulo, tamanho_fonte, rotacao_texto, morph, alinhamento_texto
         )
-        if coube >= 0:
-            return
-        tamanho_fonte *= 0.85
+        return
 
-    shape.insert_textbox(
-        area_texto_pagina,
-        texto,
-        fontsize=_TAMANHO_FONTE_MINIMO,
-        fontname="helv",
-        align=alinhamento_texto,
-        rotate=rotacao_texto,
-        morph=morph,
+    # `alinhamento_texto` posiciona o bloco rotulo+valor DENTRO da propria
+    # celula (que tem a largura do campo mais largo da coluna - ver
+    # _organizar_em_colunas): com "esquerda" cola na parede esquerda da
+    # celula (igual paragrafo no Word); com "centro"/"direita", cada
+    # LINHA se alinha pela SUA propria largura de texto dentro da celula
+    # - e por isso linhas mais curtas acompanham as mais longas, em vez
+    # de todas ficarem coladas a esquerda so porque o bloco inteiro foi
+    # deslocado (ver _offset_alinhamento, que desloca o bloco - os dois
+    # mecanismos juntos que fazem o alinhamento funcionar de verdade).
+    #
+    # Decide o tamanho SO MEDINDO (_medir_rotulo_e_valor, que ja VERIFICA
+    # de verdade que rotulo e valor cabem cada um numa linha - nao so
+    # estima - antes de devolver uma largura, sem desenhar nada no PDF de
+    # verdade) e encolhe nesse loop ate a SOMA caber na celula - so entao
+    # desenha, UMA UNICA VEZ. Bug ja corrigido uma vez: desenhar
+    # (insert_textbox no Shape de verdade) a cada tentativa do loop de
+    # encolhimento deixava tentativas fracassadas na fila do Shape ate o
+    # commit() final tambem, entao ficavam visiveis, empilhadas/coladas
+    # na tentativa que deu certo - medir e desenhar precisam ficar
+    # separados por isso.
+    texto_rotulo = f"{rotulo}: "
+    tamanho_valor = tamanho_fonte
+    tamanho_rotulo, largura_rotulo, largura_valor = _medir_rotulo_e_valor(
+        pagina, texto_rotulo, valor, tamanho_valor, area_texto.height
+    )
+    while tamanho_valor > _TAMANHO_FONTE_MINIMO and (largura_rotulo + largura_valor) > area_texto.width:
+        tamanho_valor = max(tamanho_valor * 0.85, _TAMANHO_FONTE_MINIMO)
+        tamanho_rotulo, largura_rotulo, largura_valor = _medir_rotulo_e_valor(
+            pagina, texto_rotulo, valor, tamanho_valor, area_texto.height
+        )
+
+    _desenhar_rotulo_e_valor(
+        shape, pagina, area_texto, texto_rotulo, valor,
+        tamanho_rotulo, tamanho_valor, largura_rotulo, largura_valor,
+        rotacao_texto, morph, alinhamento_texto,
     )
 
 
-def _lado_rodape(alinhamento: str) -> str:
-    """A legenda sempre fica na parede OPOSTA ao alinhamento do conteudo
-    - e ali que normalmente sobra espaco em branco pra ela ocupar (ver
-    _desenhar_rodape_data_gravacao). "centro" nao tem um lado obviamente
-    "oposto" (o espaco sobra dos dois lados igualmente) - a direita fica
-    como padrao razoavel, igual o comportamento historico (antes de
-    existir alinhamento) sempre desenhava a legenda a direita.
+# As 13 posicoes possiveis do rodape "Impresso em", na ordem que os
+# botoes "Anterior"/"Proximo" do frontend navegam (ver ViewerPage.tsx) -
+# "automatico" + esquerda/direita (parede inteira, texto vertical) x
+# dentro/fora + os 4 CANTOS (texto horizontal, encostado num canto
+# especifico) x dentro/fora. Em vez de um botao por posicao (13
+# botoes), o usuario vai clicando ate achar o lugar certo.
+POSICOES_RODAPE = (
+    "automatico",
+    "esquerda_dentro", "esquerda_fora",
+    "direita_dentro", "direita_fora",
+    "cima_esquerda_dentro", "cima_esquerda_fora",
+    "cima_direita_dentro", "cima_direita_fora",
+    "baixo_esquerda_dentro", "baixo_esquerda_fora",
+    "baixo_direita_dentro", "baixo_direita_fora",
+)
+
+
+def _lado_e_dentro(posicao_rodape: str) -> tuple[str, bool]:
+    """Separa "posicao_rodape" (ex: "cima_direita_fora") em lado (ex:
+    "cima_direita") e dentro/fora (bool) - so a ULTIMA palavra decide
+    dentro/fora, o resto e o lado (que pode ter 1 ou 2 palavras: "esquerda"
+    vs "cima_direita")."""
+    lado, _, dentro_str = posicao_rodape.rpartition("_")
+    return lado, dentro_str == "dentro"
+
+
+def _retangulo_rodape(
+    caixa_x0: float, caixa_y0: float, caixa_largura: float, caixa_altura: float, lado: str, dentro: bool
+) -> tuple["fitz.Rect", bool, int]:
+    """Retangulo (sistema visual, pre-derotation) onde desenhar a legenda
+    pro lado escolhido, dentro ou fora da caixa - se o texto deve ser
+    vertical (esquerda/direita, parede inteira, texto de baixo pra cima)
+    ou horizontal (cantos, igual o resto do carimbo) - e o alinhamento do
+    texto dentro do retangulo.
+
+    Esquerda/direita reservam uma faixa fina que percorre toda a ALTURA
+    da caixa. Os 4 cantos (cima_esquerda/cima_direita/baixo_esquerda/
+    baixo_direita) reservam uma faixa fina que percorre toda a LARGURA
+    (igual esquerda/direita, so que no eixo horizontal) - mas alinhando
+    o texto pra ESQUERDA ou DIREITA dentro dela, pra ele ficar colado
+    num canto especifico em vez de sempre no inicio da parede.
     """
-    return "esquerda" if alinhamento == "direita" else "direita"
+    if lado == "esquerda":
+        x0 = (
+            caixa_x0 + _ESPACO_RODAPE_BORDA_PONTOS
+            if dentro
+            else caixa_x0 - _ESPACO_RODAPE_BORDA_PONTOS - _ALTURA_RODAPE_PONTOS
+        )
+        return fitz.Rect(x0, caixa_y0, x0 + _ALTURA_RODAPE_PONTOS, caixa_y0 + caixa_altura), True, fitz.TEXT_ALIGN_LEFT
+
+    if lado == "direita":
+        x0 = (
+            caixa_x0 + caixa_largura - _ALTURA_RODAPE_PONTOS - _ESPACO_RODAPE_BORDA_PONTOS
+            if dentro
+            else caixa_x0 + caixa_largura + _ESPACO_RODAPE_BORDA_PONTOS
+        )
+        return fitz.Rect(x0, caixa_y0, x0 + _ALTURA_RODAPE_PONTOS, caixa_y0 + caixa_altura), True, fitz.TEXT_ALIGN_LEFT
+
+    # Os 4 cantos: "cima_esquerda" | "cima_direita" | "baixo_esquerda" | "baixo_direita".
+    no_topo = lado.startswith("cima")
+    align = fitz.TEXT_ALIGN_RIGHT if lado.endswith("direita") else fitz.TEXT_ALIGN_LEFT
+    if no_topo:
+        y0 = (
+            caixa_y0 + _ESPACO_RODAPE_BORDA_PONTOS
+            if dentro
+            else caixa_y0 - _ESPACO_RODAPE_BORDA_PONTOS - _ALTURA_RODAPE_PONTOS
+        )
+    else:
+        y0 = (
+            caixa_y0 + caixa_altura - _ALTURA_RODAPE_PONTOS - _ESPACO_RODAPE_BORDA_PONTOS
+            if dentro
+            else caixa_y0 + caixa_altura + _ESPACO_RODAPE_BORDA_PONTOS
+        )
+    return fitz.Rect(caixa_x0, y0, caixa_x0 + caixa_largura, y0 + _ALTURA_RODAPE_PONTOS), False, align
 
 
 def _desenhar_rodape_data_gravacao(
@@ -431,46 +751,39 @@ def _desenhar_rodape_data_gravacao(
     alinhamento: str,
     espaco_esquerda: float,
     espaco_direita: float,
+    posicao_rodape: str,
 ) -> None:
-    """Legenda minuscula com a data/hora em que o carimbo foi gravado,
-    texto vertical de baixo para cima (equivalente ao "Girar Texto para
-    Cima" do Excel) - fica visivel na impressao para auditoria de quando
-    o desenho foi alterado pela ultima vez, sem entrar na contagem de
-    campos/layout do carimbo em si (tamanho fixo, nao escala com a
-    caixa).
+    """Legenda minuscula com a data/hora em que o carimbo foi gravado -
+    fica visivel na impressao para auditoria de quando o desenho foi
+    alterado pela ultima vez, sem entrar na contagem de campos/layout do
+    carimbo em si (tamanho fixo, nao escala com a caixa).
 
-    Desenhada por DENTRO da borda tracejada, na parede oposta ao
-    alinhamento do conteudo (ver _lado_rodape) - normalmente e ali que
-    sobra espaco em branco (ver captura de tela que motivou isso: caixas
-    largas com poucos campos deixavam metade da caixa vazia). Só cai pra
-    fora da caixa (comportamento antigo, a direita) se nem por dentro
-    nem por fora daquele lado houver espaco - o que so acontece se os
-    campos ocuparem a caixa quase inteira.
+    `posicao_rodape` escolhe onde (ver POSICOES_RODAPE): "automatico"
+    mantem o comportamento historico - parede OPOSTA ao alinhamento do
+    conteudo (normalmente e ali que sobra espaco em branco), por dentro
+    da caixa se couber, senao por fora, sempre vertical (baixo pra cima,
+    "Girar Texto para Cima" do Excel). Qualquer outra posicao (ex:
+    "cima_direita_fora") e desenhada exatamente ali, sem checar se sobra
+    espaco - o usuario ve o resultado na previa e decide (ver "Anterior"/
+    "Proximo" no ViewerPage.tsx).
     """
-    agora = datetime.now().strftime("%d/%m/%Y %H:%M")
+    # Ano abreviado (%y), mesma convencao de _formatar_entrega em
+    # desenhos.py - regra unica pra qualquer data que aparece no carimbo.
+    agora = datetime.now().strftime("%d/%m/%y %H:%M")
     texto = f"Impresso em {agora}"
 
-    lado = _lado_rodape(alinhamento)
-    espaco_disponivel = espaco_esquerda if lado == "esquerda" else espaco_direita
-    espaco_necessario = _ALTURA_RODAPE_PONTOS + _FOLGA_MINIMA_RODAPE_PONTOS
-
-    if espaco_disponivel >= espaco_necessario:
-        # Cabe por dentro da caixa, colada na parede correspondente.
-        x0 = (
-            caixa_x0 + _ESPACO_RODAPE_BORDA_PONTOS
-            if lado == "esquerda"
-            else caixa_x0 + caixa_largura - _ALTURA_RODAPE_PONTOS - _ESPACO_RODAPE_BORDA_PONTOS
-        )
+    if posicao_rodape in POSICOES_RODAPE and posicao_rodape != "automatico":
+        lado, dentro = _lado_e_dentro(posicao_rodape)
     else:
-        # Sem espaco por dentro: cai pra fora da caixa, do mesmo lado.
-        x0 = (
-            caixa_x0 - _ESPACO_RODAPE_BORDA_PONTOS - _ALTURA_RODAPE_PONTOS
-            if lado == "esquerda"
-            else caixa_x0 + caixa_largura + _ESPACO_RODAPE_BORDA_PONTOS
-        )
+        lado = "esquerda" if alinhamento == "direita" else "direita"
+        espaco_disponivel = espaco_esquerda if lado == "esquerda" else espaco_direita
+        dentro = espaco_disponivel >= (_ALTURA_RODAPE_PONTOS + _FOLGA_MINIMA_RODAPE_PONTOS)
 
-    rect_visual = fitz.Rect(x0, caixa_y0, x0 + _ALTURA_RODAPE_PONTOS, caixa_y0 + caixa_altura)
+    rect_visual, vertical, alinhamento_texto = _retangulo_rodape(
+        caixa_x0, caixa_y0, caixa_largura, caixa_altura, lado, dentro
+    )
     rect_pagina = rect_visual * pagina.derotation_matrix
+    rotacao_texto = (90 + pagina.rotation) % 360 if vertical else pagina.rotation
 
     shape.insert_textbox(
         rect_pagina,
@@ -478,6 +791,7 @@ def _desenhar_rodape_data_gravacao(
         fontsize=_TAMANHO_FONTE_RODAPE,
         fontname="helv",
         color=(0, 0, 0),
-        rotate=(90 + pagina.rotation) % 360,
+        rotate=rotacao_texto,
+        align=alinhamento_texto,
         morph=morph,
     )
