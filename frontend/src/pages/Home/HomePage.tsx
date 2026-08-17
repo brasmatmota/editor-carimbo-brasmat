@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
@@ -101,8 +102,11 @@ export function HomePage() {
   return (
     <div>
       <h1 style={{ marginBottom: 4 }}>Bem-vindo</h1>
-      <p style={{ color: "#6b7280", marginBottom: 24 }}>
+      <p style={{ color: "#6b7280", marginBottom: 8 }}>
         Envie a planilha do ERP e os desenhos em PDF para começar.
+      </p>
+      <p style={{ marginBottom: 24, fontSize: 14 }}>
+        Só um item? <Link to="/cadastro-manual">Cadastre manualmente</Link> em vez de montar uma planilha.
       </p>
 
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>

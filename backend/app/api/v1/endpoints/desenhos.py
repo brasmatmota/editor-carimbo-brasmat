@@ -8,8 +8,9 @@ correspondentes) - apenas coordena e grava no banco.
 """
 import smtplib
 from datetime import date, datetime, timedelta, timezone
+from pathlib import PurePosixPath
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 from storage3.exceptions import StorageApiError
@@ -62,22 +63,25 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
 
     resultados = associar(registros, _nomes_pdfs_enviados())
 
-    # Atualiza por (codigo_interno, pedido) (upsert) em vez de apagar tudo
-    # e recriar: isso preserva o id dos desenhos que continuam existindo,
-    # e portanto o Layout (posicao do carimbo) salvo para eles - um
-    # reprocessamento nao pode apagar silenciosamente um ajuste manual do
-    # usuario. O par (codigo, pedido) e a chave, nao so o codigo, porque o
-    # mesmo desenho pode ser reaproveitado em pedidos diferentes.
+    # Upsert por (codigo_interno, pedido) - preserva o id dos desenhos que
+    # ja existiam (e portanto o Layout/marcacoes ja associados a eles).
+    # Cada planilha enviada so ADICIONA ou ATUALIZA os itens que aparecem
+    # nela - NUNCA apaga um desenho so porque ele nao esta nesta planilha
+    # (decisao do Natan, 2026-08-17, apos um quase-incidente: o
+    # comportamento antigo tratava cada planilha como uma substituicao
+    # completa da fila inteira, entao enviar uma planilha so com pedidos
+    # NOVOS - o jeito real como isso e usado - apagava silenciosamente
+    # todos os pedidos antigos que nao estavam nela, mesmo ja carimbados/
+    # impressos). Se um dia for preciso limpar desenhos antigos, isso
+    # deve ser uma acao explicita e separada, nunca um efeito colateral
+    # de processar uma planilha.
     existentes = {
         (desenho.codigo_interno, desenho.pedido): desenho for desenho in db.query(Desenho).all()
     }
-    chaves_processadas: set[tuple[str, str | None]] = set()
 
-    desenhos: list[Desenho] = []
     for resultado in resultados:
         codigo = resultado.registro.codigo_interno
         chave = (codigo, resultado.registro.pedido)
-        chaves_processadas.add(chave)
 
         desenho = existentes.get(chave)
         if desenho is None:
@@ -92,18 +96,79 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
         desenho.entrega = resultado.registro.entrega
         desenho.nome_arquivo_pdf = resultado.nome_pdf
         desenho.encontrado = resultado.encontrado
-        desenhos.append(desenho)
-
-    for chave, desenho in existentes.items():
-        if chave not in chaves_processadas:
-            db.query(Layout).filter(Layout.desenho_id == desenho.id).delete()
-            db.delete(desenho)
 
     db.commit()
-    for desenho in desenhos:
-        db.refresh(desenho)
 
-    return [_para_leitura(desenho) for desenho in desenhos]
+    # Devolve a fila INTEIRA (nao so os itens desta planilha) - a tela
+    # inicial usa essa resposta pra substituir a lista exibida, entao
+    # devolver so o lote de agora faria os desenhos de planilhas
+    # anteriores sumirem da tela ate a proxima recarga da pagina.
+    return [_para_leitura(desenho) for desenho in db.query(Desenho).all()]
+
+
+_EXTENSAO_PDF = ".pdf"
+
+
+@router.post(
+    "/manual",
+    summary="Cadastra um unico desenho manualmente (sem planilha), com o PDF anexado na mesma acao",
+)
+async def cadastrar_manual(
+    codigo_interno: str = Form(...),
+    pedido: str | None = Form(None),
+    item: str | None = Form(None),
+    os: str | None = Form(None),
+    quantidade: float | None = Form(None),
+    cliente: str | None = Form(None),
+    entrega: str | None = Form(None),
+    arquivo_pdf: UploadFile = File(...),
+    db: Session = Depends(get_db),
+) -> DesenhoRead:
+    """Alternativa a /processar pra quando so um item precisa ser
+    cadastrado - nao compensa montar uma planilha inteira so pra isso.
+
+    Mesma chave de identidade (codigo_interno, pedido) do fluxo via
+    planilha (ver processar_desenhos): se ja existir um desenho com essa
+    combinacao, atualiza os dados e troca o PDF em vez de criar um
+    duplicado - preserva o id e portanto o Layout/marcacoes ja
+    associados a ele. `entrega` no formato "AAAA-MM-DD" (o mesmo que
+    `ler_planilha` produz a partir do Excel, e que um <input type="date">
+    do HTML ja manda pronto).
+    """
+    codigo_interno = codigo_interno.strip()
+    if not codigo_interno:
+        raise HTTPException(400, "Código interno é obrigatório.")
+
+    nome_pdf = arquivo_pdf.filename or ""
+    if PurePosixPath(nome_pdf).suffix.lower() != _EXTENSAO_PDF:
+        raise HTTPException(400, "Envie um arquivo PDF.")
+
+    conteudo_pdf = await arquivo_pdf.read()
+    storage.salvar(
+        f"{get_settings().uploads_prefix_pdfs}/{nome_pdf}", conteudo_pdf, content_type="application/pdf"
+    )
+
+    desenho = (
+        db.query(Desenho)
+        .filter(Desenho.codigo_interno == codigo_interno, Desenho.pedido == pedido)
+        .first()
+    )
+    if desenho is None:
+        desenho = Desenho(codigo_interno=codigo_interno)
+        db.add(desenho)
+
+    desenho.pedido = pedido
+    desenho.item = item
+    desenho.os = os
+    desenho.quantidade = quantidade
+    desenho.cliente = cliente
+    desenho.entrega = entrega
+    desenho.nome_arquivo_pdf = nome_pdf
+    desenho.encontrado = True
+
+    db.commit()
+    db.refresh(desenho)
+    return _para_leitura(desenho)
 
 
 @router.get("", summary="Lista os desenhos ja processados")
