@@ -1,8 +1,11 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
+import { apiDelete, ApiError } from "@/services/api/client";
 import type { Desenho } from "@/types";
 
 interface DesenhosListProps {
   desenhos: Desenho[];
+  onExcluido?: (id: number) => void;
 }
 
 // Mesmas cores do quadro fisico do PCP (folha de impressao por data de
@@ -42,9 +45,28 @@ function BadgeCorImpressao({ cor }: { cor: Desenho["cor_impressao"] }) {
  * reaproveitar esta mesma lista como ponto de entrada para abrir um
  * desenho.
  */
-export function DesenhosList({ desenhos }: DesenhosListProps) {
+export function DesenhosList({ desenhos, onExcluido }: DesenhosListProps) {
+  const [excluindoId, setExcluindoId] = useState<number | null>(null);
+
   if (desenhos.length === 0) {
     return null;
+  }
+
+  async function excluir(desenho: Desenho) {
+    const confirmado = window.confirm(
+      `Excluir o item "${desenho.codigo_interno}" (pedido ${desenho.pedido ?? "—"}, ${desenho.cliente ?? "cliente não informado"})?\n\nEssa ação não pode ser desfeita.`
+    );
+    if (!confirmado) return;
+
+    setExcluindoId(desenho.id);
+    try {
+      await apiDelete(`/desenhos/${desenho.id}`);
+      onExcluido?.(desenho.id);
+    } catch (erro) {
+      alert(erro instanceof ApiError ? erro.message : "Falha ao excluir o item.");
+    } finally {
+      setExcluindoId(null);
+    }
   }
 
   return (
@@ -79,6 +101,23 @@ export function DesenhosList({ desenhos }: DesenhosListProps) {
               {desenho.encontrado && (
                 <Link to={`/desenhos/${desenho.id}`}>Abrir</Link>
               )}
+              {" "}
+              <button
+                type="button"
+                onClick={() => void excluir(desenho)}
+                disabled={excluindoId === desenho.id}
+                style={{
+                  border: "none",
+                  background: "none",
+                  color: "#b91c1c",
+                  cursor: "pointer",
+                  padding: 0,
+                  fontSize: 14,
+                  textDecoration: "underline",
+                }}
+              >
+                {excluindoId === desenho.id ? "Excluindo…" : "Excluir"}
+              </button>
             </td>
           </tr>
         ))}

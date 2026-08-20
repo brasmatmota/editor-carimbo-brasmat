@@ -177,6 +177,38 @@ def listar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
     return [_para_leitura(desenho) for desenho in desenhos]
 
 
+@router.delete("/{desenho_id}", status_code=204, summary="Apaga um desenho e tudo que depende dele")
+def apagar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> None:
+    """Acao explicita e separada, nunca um efeito colateral de processar
+    planilha (ver o comentario sobre o quase-incidente em
+    `processar_desenhos`) - existe pra corrigir cadastros errados (ex: um
+    item lancado manualmente que reapareceu duplicado numa planilha, com
+    um `pedido` extraido de forma diferente - ver excel_reader.py).
+
+    Apaga Marcacao e Layout primeiro: nao ha `ondelete=CASCADE` nas FKs
+    (deliberado - ver a mesma nota acima sobre o incidente de 2026-08-19,
+    onde uma FK nao-cascateada por acaso impediu um delete em massa
+    acidental), entao apagar o Desenho direto violaria a constraint.
+
+    NAO apaga o PDF original no storage (`uploads/pdfs/...`): o mesmo
+    arquivo pode ser compartilhado por outros desenhos com o mesmo
+    codigo_interno em pedidos diferentes (ver models/desenho.py). O PDF
+    ja carimbado/gerado (`generated/{id}_...`, se existir) fica orfao no
+    storage - aceitavel por ora, ja que e so espaco em disco e nao afeta
+    nenhuma funcionalidade; limpa-lo exigiria checar carimbado/
+    marcacoes_gravadas e tratar falha do storage sem abortar o delete do
+    registro, o que nao vale a complexidade para este caso de uso.
+    """
+    desenho = db.get(Desenho, desenho_id)
+    if desenho is None:
+        raise HTTPException(404, "Desenho nao encontrado.")
+
+    db.query(Marcacao).filter(Marcacao.desenho_id == desenho_id).delete()
+    db.query(Layout).filter(Layout.desenho_id == desenho_id).delete()
+    db.delete(desenho)
+    db.commit()
+
+
 @router.get("/{desenho_id}/pdf", summary="Retorna os bytes do PDF associado ao desenho")
 def obter_pdf(desenho_id: int, db: Session = Depends(get_db)) -> Response:
     desenho = db.get(Desenho, desenho_id)

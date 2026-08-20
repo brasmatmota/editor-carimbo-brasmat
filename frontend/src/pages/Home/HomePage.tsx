@@ -163,7 +163,12 @@ export function HomePage() {
             </div>
 
             {aba === "pendentes" && (
-              <DesenhosList desenhos={desenhos.filter((desenho) => !desenho.carimbado)} />
+              <DesenhosList
+                desenhos={desenhos.filter((desenho) => !desenho.carimbado)}
+                onExcluido={(id) =>
+                  setDesenhos((atuais) => atuais?.filter((desenho) => desenho.id !== id) ?? null)
+                }
+              />
             )}
             {aba === "aguardando" && (
               <HistoricoDesenhos

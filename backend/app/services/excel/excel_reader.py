@@ -65,14 +65,32 @@ _ALIAS_COLUNAS: dict[str, list[str]] = {
 # (nomes de cliente com uma ou mais palavras). Se um dia vier fora desse
 # padrao, mantem o texto bruto como cliente em vez de arriscar um parse
 # errado silencioso.
-_PADRAO_RASTREIO = re.compile(r"Orc\.\S+\s*-\s*(?P<cliente>.+?)\s*-\s*Ped:(?P<pedido>\S+)")
+#
+# O "Ped:" vem no formato "pedido/item" (ex: "2607928/1"). O grupo "item"
+# e opcional porque foi visto pelo menos um caso real sem o "/item" (so
+# "Ped:4500603602"). Separar os dois aqui (em vez de guardar a string
+# inteira em `pedido`, como acontecia ate 2026-08-20) e essencial: a
+# identidade de um Desenho e (codigo_interno, pedido) - ver models/desenho.py
+# - entao se a mesma ordem as vezes chega com colunas "Pedido"/"Item"
+# separadas e as vezes so via Rastreio, os dois caminhos precisam produzir
+# o MESMO valor de `pedido` (sem o item embutido), senao o upsert por
+# chave composta nao reconhece que e o mesmo item e cria uma linha
+# duplicada (bug real, encontrado 2026-08-20 no pedido 4500603602/10).
+_PADRAO_RASTREIO = re.compile(
+    r"Orc\.\S+\s*-\s*(?P<cliente>.+?)\s*-\s*Ped:(?P<pedido>[^/\s]+)(?:/(?P<item>\S+))?"
+)
 
 
-def _extrair_cliente_e_pedido_do_rastreio(texto: str) -> tuple[str, str | None]:
+def _extrair_cliente_pedido_e_item_do_rastreio(
+    texto: str,
+) -> tuple[str, str | None, str | None]:
     resultado = _PADRAO_RASTREIO.search(texto)
     if resultado is None:
-        return texto, None
-    return resultado.group("cliente").strip(), resultado.group("pedido").strip()
+        return texto, None, None
+    cliente = resultado.group("cliente").strip()
+    pedido = resultado.group("pedido").strip()
+    item = resultado.group("item")
+    return cliente, pedido, item.strip() if item else None
 
 
 def _normalizar(texto: str) -> str:
@@ -130,21 +148,24 @@ def ler_planilha(conteudo: bytes) -> list[RegistroExcel]:
                 continue
 
             pedido_coluna = _como_texto(valor_de("pedido"))
+            item_coluna = _como_texto(valor_de("item"))
             cliente_bruto = _como_texto(valor_de("cliente"))
-            cliente, pedido_do_rastreio = (
-                _extrair_cliente_e_pedido_do_rastreio(cliente_bruto)
+            cliente, pedido_do_rastreio, item_do_rastreio = (
+                _extrair_cliente_pedido_e_item_do_rastreio(cliente_bruto)
                 if cliente_bruto
-                else (None, None)
+                else (None, None, None)
             )
 
             registros.append(
                 RegistroExcel(
                     codigo_interno=str(codigo).strip(),
-                    # Prefere uma coluna "Pedido" de verdade quando existir;
-                    # na ausencia dela, usa o pedido/item embutido no
-                    # "Rastreio" (ja vem no formato "2607928/1").
+                    # Prefere uma coluna "Pedido"/"Item" de verdade quando
+                    # existir; na ausencia delas, usa o pedido e o item
+                    # extraidos separadamente do "Rastreio" (ver comentario
+                    # acima de _PADRAO_RASTREIO sobre por que os dois
+                    # caminhos precisam concordar no valor de `pedido`).
                     pedido=pedido_coluna or pedido_do_rastreio,
-                    item=_como_texto(valor_de("item")),
+                    item=item_coluna or item_do_rastreio,
                     os=_como_texto(valor_de("os")),
                     quantidade=_como_numero(valor_de("quantidade")),
                     cliente=cliente,
