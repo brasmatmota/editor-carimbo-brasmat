@@ -1,12 +1,11 @@
 """Testes de integracao dos endpoints de upload."""
 import io
 
-from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-from app.main import app
+from tests._auth import cliente_autenticado
 
-client = TestClient(app)
+client = cliente_autenticado()
 
 
 def _planilha_bytes() -> bytes:

@@ -2,12 +2,11 @@
 import io
 
 import fitz
-from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-from app.main import app
+from tests._auth import cliente_autenticado
 
-client = TestClient(app)
+client = cliente_autenticado()
 
 
 def _planilha_bytes(codigo: str) -> bytes:
@@ -118,6 +117,6 @@ def test_carimbo_combina_pedido_item_antecipa_entrega_e_formata_quantidade() -> 
     assert "2607928/1" in texto  # pedido + item combinados
     assert "12345" in texto  # OS
     assert "10" in texto and "10.0" not in texto  # quantidade sem ".0"
-    assert "24/07/2026" in texto  # entrega (31/07) antecipada em 7 dias, formato BR
+    assert "24/07/26" in texto  # entrega (31/07) antecipada em 7 dias, ano abreviado
     assert "Item" not in texto
     assert "Observações" not in texto

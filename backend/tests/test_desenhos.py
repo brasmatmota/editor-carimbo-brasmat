@@ -1,13 +1,11 @@
 """Testes de integracao do processamento/listagem de desenhos."""
 import io
-import time
 
-from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-from app.main import app
+from tests._auth import cliente_autenticado
 
-client = TestClient(app)
+client = cliente_autenticado()
 
 
 def _planilha_bytes(codigos: list[str]) -> bytes:
@@ -47,14 +45,19 @@ def test_processar_persiste_e_indica_pdf_nao_encontrado() -> None:
     assert corpo["FE0G36456"]["nome_arquivo_pdf"] is None
 
 
-def test_reprocessar_substitui_resultado_anterior() -> None:
+def test_reprocessar_adiciona_sem_remover_pedidos_anteriores() -> None:
+    """/processar nunca apaga um desenho so porque ele nao aparece na
+    planilha mais recente - cada upload so adiciona/atualiza os itens
+    presentes nele. Mudanca deliberada de 2026-08-19 apos um
+    quase-incidente: o comportamento antigo (substituir a fila inteira)
+    apagava silenciosamente pedidos ja carimbados/impressos que nao
+    estivessem na planilha do dia (ver docs/ARQUITETURA.md)."""
     client.post(
         "/api/v1/uploads/excel",
         files={"arquivo": ("p1.xlsx", _planilha_bytes(["A1"]), "application/octet-stream")},
     )
     client.post("/api/v1/desenhos/processar")
 
-    time.sleep(0.05)  # garante mtime distinto do arquivo anterior
     client.post(
         "/api/v1/uploads/excel",
         files={"arquivo": ("p2.xlsx", _planilha_bytes(["B2"]), "application/octet-stream")},
@@ -62,8 +65,8 @@ def test_reprocessar_substitui_resultado_anterior() -> None:
     client.post("/api/v1/desenhos/processar")
 
     resposta = client.get("/api/v1/desenhos")
-    codigos = [item["codigo_interno"] for item in resposta.json()]
-    assert codigos == ["B2"]
+    codigos = {item["codigo_interno"] for item in resposta.json()}
+    assert codigos == {"A1", "B2"}
 
 
 def test_processar_sem_excel_retorna_erro_claro() -> None:
@@ -106,3 +109,34 @@ def test_obter_pdf_404_quando_desenho_sem_pdf_associado() -> None:
     response = client.get(f"/api/v1/desenhos/{desenho['id']}/pdf")
 
     assert response.status_code == 404
+
+
+def test_apagar_desenho_remove_da_listagem_e_apaga_layout_e_marcacoes_junto() -> None:
+    """Regressao: apagar um desenho com Layout/Marcacao ja salvos nao pode
+    quebrar por FK, ja que a FK e deliberadamente nao-cascateada (ver
+    apagar_desenho em desenhos.py)."""
+    client.post(
+        "/api/v1/uploads/excel",
+        files={"arquivo": ("p.xlsx", _planilha_bytes(["FE0G36455"]), "application/octet-stream")},
+    )
+    desenho_id = client.post("/api/v1/desenhos/processar").json()[0]["id"]
+    client.put(
+        f"/api/v1/desenhos/{desenho_id}/layout",
+        json={"pagina": 1, "x": 0.1, "y": 0.1, "largura": 0.3, "altura": 0.15},
+    )
+    client.post(
+        f"/api/v1/desenhos/{desenho_id}/marcacoes",
+        json={"pagina": 1, "tipo": "grifo", "pontos": [{"x": 0.1, "y": 0.1}, {"x": 0.2, "y": 0.1}]},
+    )
+
+    resposta = client.delete(f"/api/v1/desenhos/{desenho_id}")
+
+    assert resposta.status_code == 204
+    listagem = client.get("/api/v1/desenhos").json()
+    assert all(item["id"] != desenho_id for item in listagem)
+
+
+def test_apagar_desenho_404_quando_nao_encontrado() -> None:
+    resposta = client.delete("/api/v1/desenhos/999")
+
+    assert resposta.status_code == 404

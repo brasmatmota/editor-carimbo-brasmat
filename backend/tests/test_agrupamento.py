@@ -3,12 +3,11 @@ import io
 import zipfile
 
 import fitz
-from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-from app.main import app
+from tests._auth import cliente_autenticado
 
-client = TestClient(app)
+client = cliente_autenticado()
 
 
 def _planilha_bytes(linhas: list[tuple[str, str]]) -> bytes:
@@ -57,26 +56,32 @@ def _criar_e_gravar_desenhos(linhas: list[tuple[str, str]]) -> list[int]:
 def test_zip_sem_filtro_inclui_todos_os_carimbados() -> None:
     # 31/07 - 7 dias = 24/07 (mes impar, 2a quinzena) -> ROSA
     # 05/08 - 7 dias = 29/07 (mes impar, 2a quinzena) -> ROSA
-    _criar_e_gravar_desenhos([("COD1", "2026-07-31"), ("COD2", "2026-08-05")])
+    ids = _criar_e_gravar_desenhos([("COD1", "2026-07-31"), ("COD2", "2026-08-05")])
 
     resposta = client.get("/api/v1/desenhos/zip")
 
     assert resposta.status_code == 200
     assert resposta.headers["content-type"] == "application/zip"
     with zipfile.ZipFile(io.BytesIO(resposta.content)) as zip_arquivo:
-        assert sorted(zip_arquivo.namelist()) == ["COD1.pdf", "COD2.pdf"]
+        # Nome prefixado pelo id do desenho (ex: "1_COD1.pdf") - varios
+        # desenhos podem compartilhar o mesmo PDF original (mesmo
+        # codigo_interno, pedidos diferentes), entao o id evita que
+        # gravar um sobrescreva o arquivo gerado do outro (ver
+        # _nome_arquivo_gerado em desenhos.py).
+        esperado = sorted(f"{id_}_{codigo}.pdf" for id_, codigo in zip(ids, ["COD1", "COD2"]))
+        assert sorted(zip_arquivo.namelist()) == esperado
 
 
 def test_zip_filtra_por_cor() -> None:
     # 31/07 - 7 = 24/07 (impar, 2a quinzena) -> ROSA
     # 10/08 - 7 = 03/08 (impar, 1a quinzena) -> AZUL
-    _criar_e_gravar_desenhos([("ROSA1", "2026-07-31"), ("AZUL1", "2026-08-10")])
+    ids = _criar_e_gravar_desenhos([("ROSA1", "2026-07-31"), ("AZUL1", "2026-08-10")])
 
     resposta = client.get("/api/v1/desenhos/zip", params={"cor": "ROSA"})
 
     assert resposta.status_code == 200
     with zipfile.ZipFile(io.BytesIO(resposta.content)) as zip_arquivo:
-        assert zip_arquivo.namelist() == ["ROSA1.pdf"]
+        assert zip_arquivo.namelist() == [f"{ids[0]}_ROSA1.pdf"]
 
 
 def test_zip_404_quando_nada_bate_com_o_filtro() -> None:

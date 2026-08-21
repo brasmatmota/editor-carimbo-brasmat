@@ -1,12 +1,11 @@
 """Testes de integracao do salvamento da posicao do carimbo (Layout)."""
 import io
 
-from fastapi.testclient import TestClient
 from openpyxl import Workbook
 
-from app.main import app
+from tests._auth import cliente_autenticado
 
-client = TestClient(app)
+client = cliente_autenticado()
 
 
 def _planilha_bytes(codigo: str) -> bytes:

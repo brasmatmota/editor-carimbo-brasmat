@@ -8,18 +8,32 @@ from sqlalchemy.pool import StaticPool
 
 import app.api.v1.endpoints.desenhos as desenhos_module
 import app.api.v1.endpoints.uploads as uploads_module
+import app.storage.supabase_storage as storage_module
 from app.core.config import Settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+from tests._storage_fake import StorageFake
 
 
 @pytest.fixture(autouse=True)
 def ambiente_isolado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Isola cada teste em uploads/ e banco proprios, sem tocar no estado real."""
-    settings = Settings(uploads_dir=tmp_path, generated_dir=tmp_path)
+    """Isola cada teste em storage/banco proprios, sem tocar no estado real.
+
+    O storage precisa ser trocado por um fake em memoria (nao so um
+    `uploads_dir`/`generated_dir` locais, que nem existem mais como campo
+    de Settings): desde a migracao pro Supabase Storage, salvar/ler/listar
+    sempre passam pelo bucket real (mesmo bucket de producao, sem
+    ambiente de teste separado) - sem esse fake, rodar a suite gravaria
+    planilhas/PDFs de teste no storage real a cada execucao.
+    """
+    settings = Settings()
     monkeypatch.setattr(uploads_module, "get_settings", lambda: settings)
     monkeypatch.setattr(desenhos_module, "get_settings", lambda: settings)
+
+    fake = StorageFake()
+    for nome_funcao in ("salvar", "ler", "existe", "listar", "mais_recente"):
+        monkeypatch.setattr(storage_module, nome_funcao, getattr(fake, nome_funcao))
 
     # StaticPool: mantem uma unica conexao viva para o engine inteiro - sem
     # isso, cada sessao pegaria uma conexao nova e, para SQLite em memoria,
