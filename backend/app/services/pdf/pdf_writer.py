@@ -24,6 +24,20 @@ class PontoRelativo(TypedDict):
     y: float
 
 
+class RecorteDesenho(TypedDict):
+    """Formato desacoplado do model ORM (Recorte) - mesma convencao de
+    MarcacaoDesenho: este modulo nao conhece SQLAlchemy."""
+
+    pagina: int
+    origem_x: float
+    origem_y: float
+    origem_largura: float
+    origem_altura: float
+    destino_x: float
+    destino_y: float
+    apagar_origem: bool
+
+
 class MarcacaoDesenho(TypedDict):
     """Formato desacoplado do model ORM (Marcacao) - mesma convencao de
     `posicao: dict` em gravar_carimbo: este modulo nao conhece SQLAlchemy,
@@ -112,6 +126,83 @@ _FOLGA_MINIMA_RODAPE_PONTOS = 2.0
 # - 60 e bem mais que o necessario pra precisao imperceptivel ao olho,
 # mas o custo por iteracao e minimo (so aritmetica).
 _MAX_TENTATIVAS_ENCAIXE = 60
+
+
+# Zoom aplicado ao "tirar a foto" da area de origem de um recorte antes
+# de colar em outro lugar (ver aplicar_recortes) - 3x equivale a ~216
+# DPI (PDF trabalha a 72 DPI nativamente), nitido o suficiente pra colar
+# em cima de um desenho tecnico sem ficar borrado, sem gerar uma imagem
+# gigante desnecessariamente.
+_ZOOM_RECORTE = fitz.Matrix(3, 3)
+
+
+def aplicar_recortes(conteudo_pdf_entrada: bytes, recortes: list[RecorteDesenho]) -> bytes:
+    """Para cada recorte: tira um "print" (imagem raster) da area de
+    origem e cola no destino - roda ANTES do carimbo/marcacoes serem
+    desenhados, ja que um recorte edita o proprio desenho original (abre
+    espaco pra colocar o carimbo em cima), nao e uma camada por cima dele.
+
+    O conteudo colado vira uma imagem (nao texto/vetor real) - e
+    literalmente um recorte de tela da area de origem, por isso a
+    posicao original nao precisa mais existir como texto pra o recorte
+    "levar" o desenho junto (linhas, hachuras etc. tambem sao copiadas).
+    """
+    if not recortes:
+        return conteudo_pdf_entrada
+
+    documento = fitz.open(stream=conteudo_pdf_entrada, filetype="pdf")
+    try:
+        recortes_por_pagina: dict[int, list[RecorteDesenho]] = {}
+        for recorte in recortes:
+            recortes_por_pagina.setdefault(recorte["pagina"], []).append(recorte)
+
+        for numero_pagina, itens in recortes_por_pagina.items():
+            if not (1 <= numero_pagina <= documento.page_count):
+                continue  # pagina removida do PDF original desde que o recorte foi criado
+
+            pagina = documento[numero_pagina - 1]
+            largura_pagina, altura_pagina = pagina.rect.width, pagina.rect.height
+
+            for recorte in itens:
+                # Mesma logica de derotation_matrix usada em gravar_carimbo:
+                # get_pixmap/insert_image tambem trabalham no sistema de
+                # coordenadas CRU da pagina, nao no visual (page.rect) que
+                # o frontend usa pra posicionar.
+                origem_pagina = (
+                    fitz.Rect(
+                        recorte["origem_x"] * largura_pagina,
+                        recorte["origem_y"] * altura_pagina,
+                        (recorte["origem_x"] + recorte["origem_largura"]) * largura_pagina,
+                        (recorte["origem_y"] + recorte["origem_altura"]) * altura_pagina,
+                    )
+                    * pagina.derotation_matrix
+                )
+
+                # A "foto" precisa ser tirada ANTES de qualquer alteracao na
+                # pagina (incluindo o proprio apagar_origem abaixo, que
+                # pintaria a area de branco antes da captura).
+                pixmap = pagina.get_pixmap(clip=origem_pagina, matrix=_ZOOM_RECORTE)
+
+                if recorte["apagar_origem"]:
+                    shape = pagina.new_shape()
+                    shape.draw_rect(origem_pagina)
+                    shape.finish(color=None, fill=(1, 1, 1), fill_opacity=1)
+                    shape.commit()
+
+                destino_pagina = (
+                    fitz.Rect(
+                        recorte["destino_x"] * largura_pagina,
+                        recorte["destino_y"] * altura_pagina,
+                        (recorte["destino_x"] + recorte["origem_largura"]) * largura_pagina,
+                        (recorte["destino_y"] + recorte["origem_altura"]) * altura_pagina,
+                    )
+                    * pagina.derotation_matrix
+                )
+                pagina.insert_image(destino_pagina, pixmap=pixmap, rotate=pagina.rotation)
+
+        return documento.tobytes()
+    finally:
+        documento.close()
 
 
 def gravar_carimbo(

@@ -2,11 +2,14 @@
 import fitz
 import pytest
 
-from app.services.pdf.pdf_writer import gravar_carimbo
+from app.services.pdf.pdf_writer import RecorteDesenho, aplicar_recortes, gravar_carimbo
 from app.stamp.schema import template_padrao
 
+_LARGURA_PADRAO = 800
+_ALTURA_PADRAO = 600
 
-def _pdf_simples_bytes(largura: float = 800, altura: float = 600) -> bytes:
+
+def _pdf_simples_bytes(largura: float = _LARGURA_PADRAO, altura: float = _ALTURA_PADRAO) -> bytes:
     documento = fitz.open()
     documento.new_page(width=largura, height=altura)
     dados = documento.tobytes()
@@ -14,9 +17,88 @@ def _pdf_simples_bytes(largura: float = 800, altura: float = 600) -> bytes:
     return dados
 
 
+def _pdf_com_quadrado_preto(retangulo_relativo: dict[str, float]) -> bytes:
+    """PDF de pagina unica com um quadrado solido preto na area dada
+    (coordenadas relativas 0.0-1.0, mesma convencao de Layout/Recorte) -
+    usado como "conteudo reconhecivel" pra confirmar que aplicar_recortes
+    realmente copiou/apagou a area certa."""
+    documento = fitz.open()
+    pagina = documento.new_page(width=_LARGURA_PADRAO, height=_ALTURA_PADRAO)
+    pagina.draw_rect(
+        fitz.Rect(
+            retangulo_relativo["x"] * _LARGURA_PADRAO,
+            retangulo_relativo["y"] * _ALTURA_PADRAO,
+            (retangulo_relativo["x"] + retangulo_relativo["largura"]) * _LARGURA_PADRAO,
+            (retangulo_relativo["y"] + retangulo_relativo["altura"]) * _ALTURA_PADRAO,
+        ),
+        color=(0, 0, 0),
+        fill=(0, 0, 0),
+    )
+    dados = documento.tobytes()
+    documento.close()
+    return dados
+
+
+def _e_escuro(conteudo_pdf: bytes, x_relativo: float, y_relativo: float) -> bool:
+    """Amostra um pixel (bem no centro da area de interesse, pra nao
+    pegar borda/anti-aliasing) e diz se e escuro (~preto) ou nao."""
+    documento = fitz.open(stream=conteudo_pdf, filetype="pdf")
+    try:
+        pagina = documento[0]
+        x, y = x_relativo * pagina.rect.width, y_relativo * pagina.rect.height
+        pixmap = pagina.get_pixmap(clip=fitz.Rect(x - 1, y - 1, x + 1, y + 1))
+        r, g, b = pixmap.pixel(pixmap.width // 2, pixmap.height // 2)[:3]
+        return (r + g + b) / 3 < 100
+    finally:
+        documento.close()
+
+
 @pytest.fixture
 def posicao_padrao() -> dict[str, float]:
     return {"pagina": 1, "x": 0.6, "y": 0.05, "largura": 0.35, "altura": 0.2}
+
+
+def _recorte(apagar_origem: bool) -> RecorteDesenho:
+    return RecorteDesenho(
+        pagina=1,
+        origem_x=0.1,
+        origem_y=0.1,
+        origem_largura=0.2,
+        origem_altura=0.2,
+        destino_x=0.6,
+        destino_y=0.6,
+        apagar_origem=apagar_origem,
+    )
+
+
+def test_aplicar_recortes_sem_recortes_devolve_bytes_intactos() -> None:
+    entrada = _pdf_simples_bytes()
+
+    assert aplicar_recortes(entrada, []) == entrada
+
+
+def test_copiar_leva_o_conteudo_pro_destino_e_mantem_a_origem() -> None:
+    recorte = _recorte(apagar_origem=False)
+    entrada = _pdf_com_quadrado_preto(
+        {"x": recorte["origem_x"], "y": recorte["origem_y"], "largura": recorte["origem_largura"], "altura": recorte["origem_altura"]}
+    )
+
+    saida = aplicar_recortes(entrada, [recorte])
+
+    assert _e_escuro(saida, 0.2, 0.2)  # centro da origem - ainda preto
+    assert _e_escuro(saida, 0.7, 0.7)  # centro do destino - agora tambem preto
+
+
+def test_recortar_apaga_a_origem_depois_de_colar_no_destino() -> None:
+    recorte = _recorte(apagar_origem=True)
+    entrada = _pdf_com_quadrado_preto(
+        {"x": recorte["origem_x"], "y": recorte["origem_y"], "largura": recorte["origem_largura"], "altura": recorte["origem_altura"]}
+    )
+
+    saida = aplicar_recortes(entrada, [recorte])
+
+    assert not _e_escuro(saida, 0.2, 0.2)  # origem virou branco
+    assert _e_escuro(saida, 0.7, 0.7)  # destino recebeu a copia
 
 
 def test_grava_carimbo_retorna_pdf_novo_sem_alterar_bytes_de_entrada(posicao_padrao: dict) -> None:

@@ -20,13 +20,21 @@ from app.db.session import get_db
 from app.models.desenho import Desenho
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
+from app.models.recorte import Recorte
 from app.schemas.desenho import DesenhoRead
 from app.schemas.email import EnviarEmailEntrada
 from app.schemas.layout import LayoutEntrada, LayoutRead, SugestaoPosicao
 from app.schemas.marcacao import MarcacaoEntrada, MarcacaoRead
+from app.schemas.recorte import RecorteEntrada, RecorteRead
 from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
 from app.services.matching.drawing_matcher import associar
-from app.services.pdf.pdf_writer import MarcacaoDesenho, gravar_carimbo, gravar_marcacoes
+from app.services.pdf.pdf_writer import (
+    MarcacaoDesenho,
+    RecorteDesenho,
+    aplicar_recortes,
+    gravar_carimbo,
+    gravar_marcacoes,
+)
 from app.services.producao.agrupamento import mesclar_pdfs, montar_zip
 from app.services.producao.cor_impressao import calcular_cor_impressao
 from app.services.producao.email_sender import EmailNaoConfiguradoError, enviar_email_com_anexo
@@ -185,10 +193,10 @@ def apagar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> None:
     item lancado manualmente que reapareceu duplicado numa planilha, com
     um `pedido` extraido de forma diferente - ver excel_reader.py).
 
-    Apaga Marcacao e Layout primeiro: nao ha `ondelete=CASCADE` nas FKs
-    (deliberado - ver a mesma nota acima sobre o incidente de 2026-08-19,
-    onde uma FK nao-cascateada por acaso impediu um delete em massa
-    acidental), entao apagar o Desenho direto violaria a constraint.
+    Apaga Marcacao, Recorte e Layout primeiro: nao ha `ondelete=CASCADE`
+    nas FKs (deliberado - ver a mesma nota acima sobre o incidente de
+    2026-08-19, onde uma FK nao-cascateada por acaso impediu um delete em
+    massa acidental), entao apagar o Desenho direto violaria a constraint.
 
     NAO apaga o PDF original no storage (`uploads/pdfs/...`): o mesmo
     arquivo pode ser compartilhado por outros desenhos com o mesmo
@@ -204,6 +212,7 @@ def apagar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> None:
         raise HTTPException(404, "Desenho nao encontrado.")
 
     db.query(Marcacao).filter(Marcacao.desenho_id == desenho_id).delete()
+    db.query(Recorte).filter(Recorte.desenho_id == desenho_id).delete()
     db.query(Layout).filter(Layout.desenho_id == desenho_id).delete()
     db.delete(desenho)
     db.commit()
@@ -436,6 +445,23 @@ def _marcacoes_do_desenho(db: Session, desenho_id: int) -> list[MarcacaoDesenho]
     ]
 
 
+def _recortes_do_desenho(db: Session, desenho_id: int) -> list[RecorteDesenho]:
+    recortes = db.query(Recorte).filter(Recorte.desenho_id == desenho_id).order_by(Recorte.id).all()
+    return [
+        RecorteDesenho(
+            pagina=recorte.pagina,
+            origem_x=recorte.origem_x,
+            origem_y=recorte.origem_y,
+            origem_largura=recorte.origem_largura,
+            origem_altura=recorte.origem_altura,
+            destino_x=recorte.destino_x,
+            destino_y=recorte.destino_y,
+            apagar_origem=recorte.apagar_origem,
+        )
+        for recorte in recortes
+    ]
+
+
 def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
     """Monta os valores do template a partir dos dados ja persistidos do desenho."""
     return {
@@ -484,8 +510,12 @@ def previsualizar_carimbo(
         "fundo_branco": entrada.fundo_branco,
         "posicao_rodape": entrada.posicao_rodape,
     }
+    # Recortes ja confirmados entram na previa tambem - o usuario posiciona
+    # o carimbo olhando pro desenho como ele vai ficar de verdade (com o
+    # espaco que o recorte abriu), nao pro desenho original intacto.
+    conteudo_com_recortes = aplicar_recortes(conteudo_entrada, _recortes_do_desenho(db, desenho_id))
     conteudo_previa = gravar_carimbo(
-        conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
+        conteudo_com_recortes, template_padrao(), _valores_do_desenho(desenho), posicao
     )
     return Response(content=conteudo_previa, media_type="application/pdf")
 
@@ -519,12 +549,14 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
     }
 
     # Regrava sempre a partir do PDF original (nunca do ultimo gerado) e
-    # reaplica as marcacoes existentes por cima do carimbo - assim
-    # "Gravar carimbo" nunca apaga grifos/rabiscos ja gravados
-    # anteriormente (ver /gravar-marcacoes, que faz o mesmo na direcao
-    # oposta).
+    # reaplica recortes e marcacoes existentes junto com o carimbo - assim
+    # "Gravar carimbo" nunca apaga o que ja foi confirmado nessas outras
+    # camadas (ver /gravar-marcacoes, que faz o mesmo na direcao oposta).
+    # Recortes vem PRIMEIRO: eles editam o proprio desenho original (abrem
+    # espaco), carimbo e marcacoes sao camadas desenhadas por cima depois.
+    conteudo_saida = aplicar_recortes(conteudo_entrada, _recortes_do_desenho(db, desenho_id))
     conteudo_saida = gravar_carimbo(
-        conteudo_entrada, template_padrao(), _valores_do_desenho(desenho), posicao
+        conteudo_saida, template_padrao(), _valores_do_desenho(desenho), posicao
     )
     conteudo_saida = gravar_marcacoes(conteudo_saida, _marcacoes_do_desenho(db, desenho_id))
     storage.salvar(
@@ -617,6 +649,53 @@ def apagar_marcacao(desenho_id: int, marcacao_id: int, db: Session = Depends(get
     db.commit()
 
 
+@router.get("/{desenho_id}/recortes", summary="Lista os recortes (copiar/mover area) do desenho")
+def listar_recortes(desenho_id: int, db: Session = Depends(get_db)) -> list[RecorteRead]:
+    return db.query(Recorte).filter(Recorte.desenho_id == desenho_id).order_by(Recorte.id).all()
+
+
+@router.post("/{desenho_id}/recortes", summary="Cria um novo recorte (copiar ou recortar uma area)")
+def criar_recorte(desenho_id: int, entrada: RecorteEntrada, db: Session = Depends(get_db)) -> RecorteRead:
+    if db.get(Desenho, desenho_id) is None:
+        raise HTTPException(404, "Desenho nao encontrado.")
+
+    recorte = Recorte(desenho_id=desenho_id, **entrada.model_dump())
+    db.add(recorte)
+    db.commit()
+    db.refresh(recorte)
+    return recorte
+
+
+@router.put("/{desenho_id}/recortes/{recorte_id}", summary="Edita um recorte existente (reposicionar)")
+def editar_recorte(
+    desenho_id: int, recorte_id: int, entrada: RecorteEntrada, db: Session = Depends(get_db)
+) -> RecorteRead:
+    recorte = (
+        db.query(Recorte).filter(Recorte.id == recorte_id, Recorte.desenho_id == desenho_id).first()
+    )
+    if recorte is None:
+        raise HTTPException(404, "Recorte nao encontrado.")
+
+    for campo, valor in entrada.model_dump().items():
+        setattr(recorte, campo, valor)
+
+    db.commit()
+    db.refresh(recorte)
+    return recorte
+
+
+@router.delete("/{desenho_id}/recortes/{recorte_id}", status_code=204, summary="Apaga um recorte")
+def apagar_recorte(desenho_id: int, recorte_id: int, db: Session = Depends(get_db)) -> None:
+    recorte = (
+        db.query(Recorte).filter(Recorte.id == recorte_id, Recorte.desenho_id == desenho_id).first()
+    )
+    if recorte is None:
+        raise HTTPException(404, "Recorte nao encontrado.")
+
+    db.delete(recorte)
+    db.commit()
+
+
 @router.post(
     "/{desenho_id}/gravar-marcacoes",
     summary="Grava as marcacoes (grifos/rabiscos) no PDF e salva em generated/",
@@ -636,12 +715,16 @@ def gravar_marcacoes_desenho(desenho_id: int, db: Session = Depends(get_db)) -> 
     except StorageApiError as erro:
         raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
 
+    # Recortes sempre reaplicados (mesma logica de /gravar: nao tem um
+    # "confirmar recorte" separado - ele ja e persistido no momento em
+    # que o usuario solta a colagem na tela, igual marcacoes).
+    conteudo_saida = aplicar_recortes(conteudo_entrada, _recortes_do_desenho(db, desenho_id))
+
     # So reaplica o carimbo se ele ja tiver sido gravado explicitamente
     # antes (nao basta existir um Layout salvo - salvar posicao e uma
     # acao diferente de confirmar a gravacao, ver /gravar). Assim
     # "Gravar marcacoes" nunca grava um carimbo que o usuario ainda nao
     # confirmou.
-    conteudo_saida = conteudo_entrada
     layout = db.query(Layout).filter(Layout.desenho_id == desenho_id).first()
     if desenho.carimbado and layout is not None:
         posicao = {
