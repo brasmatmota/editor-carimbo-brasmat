@@ -11,6 +11,12 @@ interface MarcacoesLayerProps {
   modo: ModoMarcacao;
   /** Espessura usada para a proxima marcacao desenhada (grifo/rabisco). */
   espessura: number;
+  /** So tem efeito com modo="rabisco": forca uma reta (inicio + posicao
+   * atual, igual grifo) em vez do traco livre ponto-a-ponto. Pedido do
+   * Natan (2026-08-28) - as vezes o risco precisa ficar reto, nao
+   * abstrato, mas ainda com a cor/estilo solido do rabisco (nao do
+   * grifo, que e translucido/marca-texto). */
+  rabiscoLinhaReta: boolean;
   selecionadaId: number | null;
   onCriar: (marcacao: Omit<Marcacao, "id" | "desenho_id">) => void;
   onSelecionar: (id: number | null) => void;
@@ -51,6 +57,7 @@ export function MarcacoesLayer({
   tamanhoContainer,
   modo,
   espessura,
+  rabiscoLinhaReta,
   selecionadaId,
   onCriar,
   onSelecionar,
@@ -81,8 +88,9 @@ export function MarcacoesLayer({
     const ponto = paraRelativo(evento);
     if (!ponto) return;
 
-    if (modo === "grifo") {
-      // Grifo e sempre uma reta: so guarda inicio e posicao atual.
+    if (modo === "grifo" || (modo === "rabisco" && rabiscoLinhaReta)) {
+      // Reta: so guarda inicio e posicao atual (grifo sempre e assim;
+      // rabisco so quando "Linha reta" estiver ativado - ver rabiscoLinhaReta).
       setPontosEmDesenho([pontosEmDesenho[0], ponto]);
       return;
     }
