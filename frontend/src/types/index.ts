@@ -127,3 +127,23 @@ export interface Marcacao {
   /** Pontos PDF (unidade fisica, igual fitz) - nao escala com o tamanho da pagina. */
   espessura: number;
 }
+
+/** Espelha RecorteRead (backend/app/schemas/recorte.py). Guarda so as
+ * coordenadas - a imagem em si nunca e persistida/transmitida, e
+ * "fotografada" de novo a cada renderizacao (ver RecortesLayer) e so
+ * gravada de verdade no PDF pelo backend. */
+export interface Recorte {
+  id: number;
+  desenho_id: number;
+  pagina: number;
+  /** Retangulo de origem, relativo a pagina (0.0-1.0). */
+  origem_x: number;
+  origem_y: number;
+  origem_largura: number;
+  origem_altura: number;
+  /** So o canto superior esquerdo do destino - mesmo tamanho da origem. */
+  destino_x: number;
+  destino_y: number;
+  /** true = "Recortar" (apaga a origem depois de colar); false = "Copiar". */
+  apagar_origem: boolean;
+}

@@ -6,6 +6,7 @@ import { Link, useParams } from "react-router-dom";
 import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
+import { type ModoRecorte, RecortesLayer } from "@/components/common/RecortesLayer";
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
 import {
   calcularLayoutCarimbo,
@@ -14,11 +15,17 @@ import {
   ROTULO_POSICAO_RODAPE,
   TAMANHO_FONTE_RODAPE,
 } from "@/services/stamp/layoutPreview";
-import type { Alinhamento, Desenho, Layout, Marcacao, PosicaoRodape, SugestaoPosicao, TipoMarcacao } from "@/types";
+import type { Alinhamento, Desenho, Layout, Marcacao, PosicaoRodape, Recorte, SugestaoPosicao, TipoMarcacao } from "@/types";
 
 // Espessura padrao (px de tela) para o proximo grifo/rabisco desenhado -
 // grifo comeca mais grosso (marca-texto), rabisco mais fino (caneta).
 const ESPESSURA_PADRAO: Record<TipoMarcacao, number> = { grifo: 10, rabisco: 3 };
+
+// Uniao de todas as ferramentas do visualizador - so uma ativa por vez.
+// "mover" (caixa do carimbo) e o modo neutro/padrao; os demais desligam
+// a interacao da caixa e ligam a camada correspondente (ver
+// MarcacoesLayer/RecortesLayer mais abaixo).
+type ModoFerramenta = "mover" | Exclude<ModoMarcacao, null> | ModoRecorte;
 
 // Escala fixa usada pra renderizar a pagina no canvas (ver useEffect de
 // render mais abaixo) - reaproveitada tambem pra converter espessura de
@@ -105,13 +112,22 @@ export function ViewerPage() {
   const [concluindoImpressao, setConcluindoImpressao] = useState(false);
   const [mensagemConcluirImpressao, setMensagemConcluirImpressao] = useState<string | null>(null);
 
-  // Grifar/rabiscar: "mover" e o modo padrao/atual (caixa do carimbo); os
-  // outros desligam a interacao da caixa e ligam a do SVG de marcacoes
-  // (ver MarcacoesLayer). `marcacoes` guarda sempre a espessura em pontos
-  // PDF (mesma unidade da API/banco) - a conversao pra pixels de tela
-  // (unidade que o SVG entende) acontece so na hora de renderizar, via
+  // "mover" e o modo padrao/atual (caixa do carimbo); os outros desligam
+  // a interacao da caixa e ligam a camada correspondente (grifo/rabisco/
+  // selecionar -> MarcacoesLayer; copiar/recortar/selecionar-recorte ->
+  // RecortesLayer). `marcacoes` guarda sempre a espessura em pontos PDF
+  // (mesma unidade da API/banco) - a conversao pra pixels de tela (unidade
+  // que o SVG entende) acontece so na hora de renderizar, via
   // `marcacoesParaExibir` mais abaixo.
-  const [modoMarcacao, setModoMarcacao] = useState<ModoMarcacao | "mover">("mover");
+  const [modoFerramenta, setModoFerramenta] = useState<ModoFerramenta>("mover");
+  const modoParaMarcacoes: ModoMarcacao =
+    modoFerramenta === "grifo" || modoFerramenta === "rabisco" || modoFerramenta === "selecionar"
+      ? modoFerramenta
+      : null;
+  const modoParaRecortes: ModoRecorte | null =
+    modoFerramenta === "copiar" || modoFerramenta === "recortar" || modoFerramenta === "selecionar-recorte"
+      ? modoFerramenta
+      : null;
   const [marcacoes, setMarcacoes] = useState<Marcacao[]>([]);
   const [marcacaoSelecionadaId, setMarcacaoSelecionadaId] = useState<number | null>(null);
   const [espessuraPorTipo, setEspessuraPorTipo] = useState<Record<TipoMarcacao, number>>(ESPESSURA_PADRAO);
@@ -119,6 +135,18 @@ export function ViewerPage() {
   const [gravandoMarcacoes, setGravandoMarcacoes] = useState(false);
   const [mensagemGravarMarcacoes, setMensagemGravarMarcacoes] = useState<string | null>(null);
   const proximoIdLocalRef = useRef(-1);
+
+  // Recortar/copiar (ver RecortesLayer): mesmo padrao de persistencia
+  // imediata das marcacoes - cada recorte e salvo assim que o usuario
+  // clica pra colar, sem precisar de um "Salvar" a parte. `canvasVersao`
+  // incrementa a cada re-render do canvas (troca de pagina/resize) pra
+  // avisar o RecortesLayer que pode "fotografar" os recortes ja salvos
+  // de novo (a miniatura nunca e persistida, so as coordenadas).
+  const [recortes, setRecortes] = useState<Recorte[]>([]);
+  const [recorteSelecionadoId, setRecorteSelecionadoId] = useState<number | null>(null);
+  const [mensagemRecorte, setMensagemRecorte] = useState<string | null>(null);
+  const [canvasVersao, setCanvasVersao] = useState(0);
+  const proximoIdRecorteLocalRef = useRef(-1);
   const debounceEspessuraRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const espessuraPendenteRef = useRef<{ marcacaoId: number; corpo: Omit<Marcacao, "id" | "desenho_id"> } | null>(
     null
@@ -143,8 +171,11 @@ export function ViewerPage() {
     // abaixo devolver as marcacoes salvas de verdade desse desenho.
     setMarcacoes([]);
     setMarcacaoSelecionadaId(null);
-    setModoMarcacao("mover");
+    setRecortes([]);
+    setRecorteSelecionadoId(null);
+    setModoFerramenta("mover");
     setMensagemMarcacao(null);
+    setMensagemRecorte(null);
     setCaixa(CAIXA_PADRAO);
     setAlinhamento(ALINHAMENTO_PADRAO);
     setFundoBranco(false);
@@ -173,6 +204,12 @@ export function ViewerPage() {
       .then(setMarcacoes)
       .catch(() => {
         // Sem marcacoes salvas ainda ou backend indisponivel: fica vazio.
+      });
+
+    apiGet<Recorte[]>(`/desenhos/${id}/recortes`)
+      .then(setRecortes)
+      .catch(() => {
+        // Sem recortes salvos ainda ou backend indisponivel: fica vazio.
       });
 
     apiGet<Layout | null>(`/desenhos/${id}/layout`)
@@ -278,6 +315,7 @@ export function ViewerPage() {
       canvas.height = viewport.height;
       setPaginaPontos({ largura: viewport.width / ESCALA_RENDER, altura: viewport.height / ESCALA_RENDER });
       await pagina.render({ canvasContext: contexto, viewport, canvas }).promise;
+      if (!cancelado) setCanvasVersao((atual) => atual + 1);
     });
 
     return () => {
@@ -289,14 +327,14 @@ export function ViewerPage() {
   const mostrarCaixa = !verGerado && numPaginas > 0 && paginaAtual === paginaDoCarimbo;
   // Marcacoes (grifo/rabisco) podem ir em qualquer pagina, nao so na do
   // carimbo - por isso essa condicao e mais ampla que mostrarCaixa.
-  const mostrarFerramentasMarcacao = !verGerado && numPaginas > 0;
+  const mostrarFerramentasAnotacao = !verGerado && numPaginas > 0;
   // Existe um PDF gerado pra ver/baixar se o carimbo e/ou as marcacoes ja
   // foram gravados pelo menos uma vez - independentes um do outro.
   const temPdfGerado = Boolean(desenho?.carimbado || desenho?.marcacoes_gravadas);
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !mostrarFerramentasMarcacao) return;
+    if (!container || !mostrarFerramentasAnotacao) return;
 
     const atualizarTamanho = () => {
       const rect = container.getBoundingClientRect();
@@ -307,7 +345,7 @@ export function ViewerPage() {
     const observer = new ResizeObserver(atualizarTamanho);
     observer.observe(container);
     return () => observer.disconnect();
-  }, [mostrarFerramentasMarcacao, numPaginas, paginaAtual]);
+  }, [mostrarFerramentasAnotacao, numPaginas, paginaAtual]);
 
   // Previa instantanea do carimbo: mesmo algoritmo de encaixe de
   // colunas/fonte de backend/app/services/pdf/pdf_writer.py, portado
@@ -429,8 +467,39 @@ export function ViewerPage() {
     }
   }
 
+  function criarRecorte(novo: Omit<Recorte, "id" | "desenho_id">) {
+    // Mesmo padrao otimista de criarMarcacao: mostra na hora (id
+    // provisorio) enquanto o POST esta em voo.
+    const idProvisorio = proximoIdRecorteLocalRef.current--;
+    const provisorio: Recorte = { ...novo, id: idProvisorio, desenho_id: Number(id) };
+    setRecortes((atual) => [...atual, provisorio]);
+    setMensagemRecorte(null);
+
+    apiPostJson<Recorte>(`/desenhos/${id}/recortes`, novo)
+      .then((criado) => {
+        setRecortes((atual) => atual.map((recorte) => (recorte.id === idProvisorio ? criado : recorte)));
+      })
+      .catch((erro) => {
+        setRecortes((atual) => atual.filter((recorte) => recorte.id !== idProvisorio));
+        setMensagemRecorte(erro instanceof ApiError ? erro.message : "Falha ao salvar o recorte.");
+      });
+  }
+
+  async function apagarRecorteSelecionado() {
+    if (recorteSelecionadoId == null) return;
+    const idParaApagar = recorteSelecionadoId;
+    setMensagemRecorte(null);
+    try {
+      await apiDelete(`/desenhos/${id}/recortes/${idParaApagar}`);
+      setRecortes((atual) => atual.filter((recorte) => recorte.id !== idParaApagar));
+      setRecorteSelecionadoId(null);
+    } catch (erro) {
+      setMensagemRecorte(erro instanceof ApiError ? erro.message : "Falha ao apagar o recorte.");
+    }
+  }
+
   function mudarEspessura(valorPx: number) {
-    if (modoMarcacao === "selecionar" && marcacaoSelecionadaId != null) {
+    if (modoFerramenta === "selecionar" && marcacaoSelecionadaId != null) {
       const valorPt = pxParaPontos(valorPx);
       const marcacaoAtual = marcacoes.find((marcacao) => marcacao.id === marcacaoSelecionadaId);
       if (!marcacaoAtual) return;
@@ -458,8 +527,8 @@ export function ViewerPage() {
       }, DEBOUNCE_ESPESSURA_MS);
       return;
     }
-    if (modoMarcacao === "grifo" || modoMarcacao === "rabisco") {
-      setEspessuraPorTipo((atual) => ({ ...atual, [modoMarcacao]: valorPx }));
+    if (modoFerramenta === "grifo" || modoFerramenta === "rabisco") {
+      setEspessuraPorTipo((atual) => ({ ...atual, [modoFerramenta]: valorPx }));
     }
   }
 
@@ -483,7 +552,7 @@ export function ViewerPage() {
   // globalmente o tempo todo (nao ha nenhum campo de texto na pagina hoje,
   // mas e um habito seguro de qualquer forma).
   useEffect(() => {
-    if (modoMarcacao !== "selecionar" || marcacaoSelecionadaId == null) return;
+    if (modoFerramenta !== "selecionar" || marcacaoSelecionadaId == null) return;
     function aoTeclar(evento: KeyboardEvent) {
       if (evento.key === "Delete" || evento.key === "Backspace") {
         void apagarMarcacaoSelecionada();
@@ -492,7 +561,20 @@ export function ViewerPage() {
     window.addEventListener("keydown", aoTeclar);
     return () => window.removeEventListener("keydown", aoTeclar);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [modoMarcacao, marcacaoSelecionadaId]);
+  }, [modoFerramenta, marcacaoSelecionadaId]);
+
+  // Mesma logica acima, pro recorte selecionado.
+  useEffect(() => {
+    if (modoFerramenta !== "selecionar-recorte" || recorteSelecionadoId == null) return;
+    function aoTeclar(evento: KeyboardEvent) {
+      if (evento.key === "Delete" || evento.key === "Backspace") {
+        void apagarRecorteSelecionado();
+      }
+    }
+    window.addEventListener("keydown", aoTeclar);
+    return () => window.removeEventListener("keydown", aoTeclar);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [modoFerramenta, recorteSelecionadoId]);
 
   // Flush do debounce de espessura ao trocar a marcacao selecionada (ou
   // sair da pagina) - roda como cleanup, ou seja, ANTES da proxima
@@ -624,35 +706,35 @@ export function ViewerPage() {
           <p style={{ fontSize: 13, color: "#1d4ed8", marginBottom: 12 }}>💡 {mensagemSugestao}</p>
         )}
 
-        {mostrarFerramentasMarcacao && (
+        {mostrarFerramentasAnotacao && (
           <div style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <BotaoAtivo ativo={modoMarcacao === "mover"} onClick={() => setModoMarcacao("mover")}>
+            <BotaoAtivo ativo={modoFerramenta === "mover"} onClick={() => setModoFerramenta("mover")}>
               Mover carimbo
             </BotaoAtivo>
-            <BotaoAtivo ativo={modoMarcacao === "grifo"} onClick={() => setModoMarcacao("grifo")}>
+            <BotaoAtivo ativo={modoFerramenta === "grifo"} onClick={() => setModoFerramenta("grifo")}>
               Grifar
             </BotaoAtivo>
-            <BotaoAtivo ativo={modoMarcacao === "rabisco"} onClick={() => setModoMarcacao("rabisco")}>
+            <BotaoAtivo ativo={modoFerramenta === "rabisco"} onClick={() => setModoFerramenta("rabisco")}>
               Rabiscar
             </BotaoAtivo>
-            <BotaoAtivo ativo={modoMarcacao === "selecionar"} onClick={() => setModoMarcacao("selecionar")}>
+            <BotaoAtivo ativo={modoFerramenta === "selecionar"} onClick={() => setModoFerramenta("selecionar")}>
               Selecionar marcação
             </BotaoAtivo>
 
-            {(modoMarcacao === "grifo" || modoMarcacao === "rabisco") && (
+            {(modoFerramenta === "grifo" || modoFerramenta === "rabisco") && (
               <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
                 Espessura
                 <input
                   type="range"
                   min={1}
                   max={24}
-                  value={espessuraPorTipo[modoMarcacao]}
+                  value={espessuraPorTipo[modoFerramenta]}
                   onChange={(evento) => mudarEspessura(Number(evento.target.value))}
                 />
               </label>
             )}
 
-            {modoMarcacao === "selecionar" && marcacaoSelecionadaId != null && (
+            {modoFerramenta === "selecionar" && marcacaoSelecionadaId != null && (
               <>
                 <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
                   Espessura
@@ -670,6 +752,36 @@ export function ViewerPage() {
               </>
             )}
             {mensagemMarcacao && <span style={{ fontSize: 13, color: "#b91c1c" }}>{mensagemMarcacao}</span>}
+          </div>
+        )}
+
+        {mostrarFerramentasAnotacao && (
+          <div style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <BotaoAtivo ativo={modoFerramenta === "copiar"} onClick={() => setModoFerramenta("copiar")}>
+              Copiar área
+            </BotaoAtivo>
+            <BotaoAtivo ativo={modoFerramenta === "recortar"} onClick={() => setModoFerramenta("recortar")}>
+              Recortar área
+            </BotaoAtivo>
+            <BotaoAtivo
+              ativo={modoFerramenta === "selecionar-recorte"}
+              onClick={() => setModoFerramenta("selecionar-recorte")}
+            >
+              Selecionar recorte
+            </BotaoAtivo>
+
+            {(modoFerramenta === "copiar" || modoFerramenta === "recortar") && (
+              <span style={{ fontSize: 13, color: "#6b7280" }}>
+                Arraste sobre a área que quer {modoFerramenta === "copiar" ? "copiar" : "recortar"}.
+              </span>
+            )}
+
+            {modoFerramenta === "selecionar-recorte" && recorteSelecionadoId != null && (
+              <button type="button" onClick={() => void apagarRecorteSelecionado()} style={{ fontSize: 13 }}>
+                Apagar recorte
+              </button>
+            )}
+            {mensagemRecorte && <span style={{ fontSize: 13, color: "#b91c1c" }}>{mensagemRecorte}</span>}
           </div>
         )}
 
@@ -717,7 +829,7 @@ export function ViewerPage() {
           </div>
         )}
 
-        {mostrarFerramentasMarcacao && marcacoes.length > 0 && (
+        {mostrarFerramentasAnotacao && marcacoes.length > 0 && (
           <div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
             <button type="button" onClick={() => void gravarMarcacoesNoPdf()} disabled={gravandoMarcacoes}>
               {gravandoMarcacoes ? "Gravando…" : "Gravar marcações"}
@@ -770,7 +882,7 @@ export function ViewerPage() {
       <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
         <canvas ref={canvasRef} className="pagina-impressao" style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
         {mostrarCaixa && (
-          <div style={{ position: "absolute", inset: 0, pointerEvents: modoMarcacao === "mover" ? "auto" : "none" }}>
+          <div style={{ position: "absolute", inset: 0, pointerEvents: modoFerramenta === "mover" ? "auto" : "none" }}>
             <EditableBox
               value={caixa}
               onChange={setCaixa}
@@ -778,16 +890,28 @@ export function ViewerPage() {
             />
           </div>
         )}
-        {mostrarFerramentasMarcacao && (
+        {mostrarFerramentasAnotacao && (
           <MarcacoesLayer
             marcacoes={marcacoesParaExibir}
             pagina={paginaAtual}
             tamanhoContainer={tamanhoContainer}
-            modo={modoMarcacao === "mover" ? null : modoMarcacao}
-            espessura={modoMarcacao === "grifo" || modoMarcacao === "rabisco" ? espessuraPorTipo[modoMarcacao] : 1}
+            modo={modoParaMarcacoes}
+            espessura={modoFerramenta === "grifo" || modoFerramenta === "rabisco" ? espessuraPorTipo[modoFerramenta] : 1}
             selecionadaId={marcacaoSelecionadaId}
             onCriar={criarMarcacao}
             onSelecionar={setMarcacaoSelecionadaId}
+          />
+        )}
+        {mostrarFerramentasAnotacao && (
+          <RecortesLayer
+            recortes={recortes}
+            pagina={paginaAtual}
+            canvasRef={canvasRef}
+            canvasVersao={canvasVersao}
+            modo={modoParaRecortes}
+            selecionadoId={recorteSelecionadoId}
+            onCriar={criarRecorte}
+            onSelecionar={setRecorteSelecionadoId}
           />
         )}
         {mostrarCaixa && layoutPrevia && (
