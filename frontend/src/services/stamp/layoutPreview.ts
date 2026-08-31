@@ -253,7 +253,20 @@ export interface ResultadoLayout {
   rodape: RodapePosicionado;
 }
 
-type LadoRodape = "esquerda" | "direita" | "cima_esquerda" | "cima_direita" | "baixo_esquerda" | "baixo_direita";
+export type LadoRodape = "esquerda" | "direita" | "cima_esquerda" | "cima_direita" | "baixo_esquerda" | "baixo_direita";
+
+// Todos os 6 lados possiveis (cada um com variante dentro/fora, ver
+// retanguloRodape) - exportado pra quem precisar enumerar as 12
+// posicoes concretas (ex: RodapePosicaoPicker, que mostra uma zona
+// clicavel pra cada uma em vez do antigo "Anterior"/"Proximo").
+export const LADOS_RODAPE: LadoRodape[] = [
+  "esquerda",
+  "direita",
+  "cima_esquerda",
+  "cima_direita",
+  "baixo_esquerda",
+  "baixo_direita",
+];
 
 /** Separa "posicaoRodape" (ex: "cima_direita_fora") em lado (ex:
  * "cima_direita") e dentro/fora - so a ULTIMA palavra decide dentro/fora,
@@ -273,7 +286,7 @@ function ladoEDentro(posicaoRodape: Exclude<PosicaoRodape, "automatico">): { lad
  * percorre toda a LARGURA (texto horizontal, igual esquerda/direita so
  * que no eixo horizontal), alinhando o texto pra esquerda ou direita
  * dentro dela pra ele ficar colado num canto especifico. */
-function retanguloRodape(
+export function retanguloRodape(
   caixaLargura: number,
   caixaAltura: number,
   lado: LadoRodape,

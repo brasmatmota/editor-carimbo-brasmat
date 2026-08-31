@@ -7,11 +7,11 @@ import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
 import { type ModoRecorte, RecortesLayer } from "@/components/common/RecortesLayer";
+import { RodapePosicaoPicker } from "@/components/common/RodapePosicaoPicker";
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
 import {
   calcularLayoutCarimbo,
   camposDoDesenho,
-  POSICOES_RODAPE,
   ROTULO_POSICAO_RODAPE,
   TAMANHO_FONTE_RODAPE,
 } from "@/services/stamp/layoutPreview";
@@ -25,7 +25,7 @@ const ESPESSURA_PADRAO: Record<TipoMarcacao, number> = { grifo: 10, rabisco: 3 }
 // "mover" (caixa do carimbo) e o modo neutro/padrao; os demais desligam
 // a interacao da caixa e ligam a camada correspondente (ver
 // MarcacoesLayer/RecortesLayer mais abaixo).
-type ModoFerramenta = "mover" | Exclude<ModoMarcacao, null> | ModoRecorte;
+type ModoFerramenta = "mover" | Exclude<ModoMarcacao, null> | ModoRecorte | "posicionar-rodape";
 
 // Escala fixa usada pra renderizar a pagina no canvas (ver useEffect de
 // render mais abaixo) - reaproveitada tambem pra converter espessura de
@@ -403,15 +403,6 @@ export function ViewerPage() {
     }
   }
 
-  // Navega pela lista fixa POSICOES_RODAPE (automatico + as 4 paredes x
-  // dentro/fora) em vez de um botao por posicao - "Anterior"/"Proximo"
-  // ciclam (volta pro inicio depois do fim e vice-versa) ate o usuario
-  // achar o lugar certo, vendo o resultado na previa a cada clique.
-  function mudarPosicaoRodape(direcao: 1 | -1) {
-    const indiceAtual = POSICOES_RODAPE.indexOf(posicaoRodape);
-    const proximoIndice = (indiceAtual + direcao + POSICOES_RODAPE.length) % POSICOES_RODAPE.length;
-    setPosicaoRodape(POSICOES_RODAPE[proximoIndice]);
-  }
 
   function cancelarEdicao() {
     // Volta pro layout salvo se existir; senao, pra sugestao automatica
@@ -815,14 +806,17 @@ export function ViewerPage() {
               Branco
             </BotaoAtivo>
             <span style={{ fontSize: 13, color: "#6b7280", marginLeft: 8 }}>Legenda "Impresso em":</span>
-            <button type="button" onClick={() => mudarPosicaoRodape(-1)} style={{ fontSize: 13 }}>
-              ← Anterior
-            </button>
+            <BotaoAtivo
+              ativo={modoFerramenta === "posicionar-rodape"}
+              onClick={() => setModoFerramenta("posicionar-rodape")}
+            >
+              Posicionar (passe o mouse na borda da caixa)
+            </BotaoAtivo>
             <span style={{ fontSize: 13, minWidth: 110, textAlign: "center" }}>
               {ROTULO_POSICAO_RODAPE[posicaoRodape]}
             </span>
-            <button type="button" onClick={() => mudarPosicaoRodape(1)} style={{ fontSize: 13 }}>
-              Próximo →
+            <button type="button" onClick={() => setPosicaoRodape("automatico")} style={{ fontSize: 13 }}>
+              Automático
             </button>
           </div>
         )}
@@ -1020,6 +1014,14 @@ export function ViewerPage() {
               >
                 {layoutPrevia.rodape.texto}
               </div>
+              {modoFerramenta === "posicionar-rodape" && (
+                <RodapePosicaoPicker
+                  caixaLarguraPx={caixaLarguraPx}
+                  caixaAlturaPx={caixaAlturaPx}
+                  posicaoAtual={posicaoRodape}
+                  onEscolher={setPosicaoRodape}
+                />
+              )}
             </div>
           </>
         )}
