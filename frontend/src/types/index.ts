@@ -37,6 +37,9 @@ export interface RegistroExcel {
 export interface Desenho {
   id: number;
   codigo_interno: string;
+  /** "desenho" = matriz com PDF do cliente; "bucha" = bucha/blank com
+   * ficha de produção gerada pelo sistema (Etapa 11). */
+  tipo: "desenho" | "bucha";
   pedido: string | null;
   item: string | null;
   os: string | null;
@@ -107,6 +110,71 @@ export interface SugestaoPosicao {
   /** "parecido" = reaproveitado de outro desenho com o mesmo codigo;
    * "visao" = maior area livre encontrada via visao computacional. */
   origem: "parecido" | "visao";
+}
+
+export type AcabamentoBucha = "bruto" | "blank";
+export type MedidasBaseBucha = "acabada" | "com_sobremetal";
+
+/** Espelha ItemPedidoBucha (backend/app/services/ficha/descricao_parser.py) -
+ * uma linha lida do PDF de pedido, antes de o usuário confirmar. */
+export interface ItemPedidoBucha {
+  descricao: string;
+  item: string;
+  grade: string;
+  externo: number;
+  interno: number;
+  comprimento: number;
+  quantidade: number | null;
+  entrega: string | null;
+  codigo_cliente: string | null;
+}
+
+/** Espelha InterpretacaoPedido (backend/app/schemas/bucha.py). */
+export interface InterpretacaoPedido {
+  pedido_pdf_nome: string;
+  paginas: number;
+  tem_texto: boolean;
+  pedido: string | null;
+  cliente: string | null;
+  itens: ItemPedidoBucha[];
+}
+
+/** Espelha EspecificacaoBuchaRead (backend/app/schemas/bucha.py). */
+export interface EspecificacaoBucha {
+  id: number;
+  desenho_id: number;
+  descricao_cliente: string;
+  grade: string;
+  acabamento: AcabamentoBucha;
+  medidas_base: MedidasBaseBucha;
+  diametro_externo: number;
+  diametro_interno: number;
+  comprimento: number;
+  pedido_pdf_nome: string | null;
+  observacoes: string | null;
+}
+
+/** Corpo de POST /buchas e PUT /buchas/{id} (EspecificacaoBuchaEntrada).
+ * Identifica o desenho por `desenho_id` (vínculo com a fila) OU por
+ * `codigo_interno` (+ `pedido`) para criar direto, sem planilha. */
+export interface EspecificacaoBuchaEntrada {
+  desenho_id?: number | null;
+  codigo_interno?: string | null;
+  pedido?: string | null;
+  item?: string | null;
+  os?: string | null;
+  quantidade?: number | null;
+  cliente?: string | null;
+  entrega?: string | null;
+  descricao_cliente: string;
+  grade: string;
+  acabamento: AcabamentoBucha;
+  medidas_base: MedidasBaseBucha;
+  diametro_externo: number;
+  diametro_interno: number;
+  comprimento: number;
+  pedido_pdf_nome?: string | null;
+  observacoes?: string | null;
 }
 
 export interface PontoRelativo {

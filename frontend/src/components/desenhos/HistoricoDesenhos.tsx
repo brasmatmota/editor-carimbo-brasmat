@@ -67,12 +67,30 @@ export function HistoricoDesenhos({
           <tbody>
             {visiveis.map(({ desenho, data }) => (
               <tr key={desenho.id} style={{ borderBottom: "1px solid #f1f2f4" }}>
-                <td style={{ padding: "8px 4px" }}>{desenho.codigo_interno}</td>
+                <td style={{ padding: "8px 4px" }}>
+                  {desenho.codigo_interno}
+                  {desenho.tipo === "bucha" && (
+                    <span
+                      style={{
+                        marginLeft: 6, padding: "1px 6px", borderRadius: 4, fontSize: 10,
+                        fontWeight: 700, letterSpacing: 0.4, background: "#e0e7ff", color: "#3730a3",
+                      }}
+                    >
+                      BUCHA
+                    </span>
+                  )}
+                </td>
                 <td style={{ padding: "8px 4px" }}>{desenho.cliente ?? "—"}</td>
                 <td style={{ padding: "8px 4px" }}>{desenho.pedido ?? "—"}</td>
                 <td style={{ padding: "8px 4px", color: "#15803d" }}>✅ {formatarDataHora(data)}</td>
                 <td style={{ padding: "8px 4px" }}>
                   <Link to={`/desenhos/${desenho.id}`}>Abrir</Link>
+                  {desenho.tipo === "bucha" && (
+                    <>
+                      {" · "}
+                      <Link to={`/buchas/${desenho.id}`}>Especificação</Link>
+                    </>
+                  )}
                 </td>
               </tr>
             ))}

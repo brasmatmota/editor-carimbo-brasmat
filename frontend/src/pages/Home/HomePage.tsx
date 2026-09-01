@@ -105,8 +105,11 @@ export function HomePage() {
       <p style={{ color: "#6b7280", marginBottom: 8 }}>
         Envie a planilha do ERP e os desenhos em PDF para começar.
       </p>
-      <p style={{ marginBottom: 24, fontSize: 14 }}>
+      <p style={{ marginBottom: 8, fontSize: 14 }}>
         Só um item? <Link to="/cadastro-manual">Cadastre manualmente</Link> em vez de montar uma planilha.
+      </p>
+      <p style={{ marginBottom: 24, fontSize: 14 }}>
+        Pedido de buchas ou blanks? <Link to="/cadastro-buchas">Gere as fichas de produção</Link>.
       </p>
 
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>

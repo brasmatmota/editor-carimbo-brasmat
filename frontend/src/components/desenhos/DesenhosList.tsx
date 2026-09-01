@@ -17,6 +17,25 @@ const CORES_IMPRESSAO: Record<string, { fundo: string; texto: string }> = {
   AMARELO: { fundo: "#eab308", texto: "#1f2937" },
 };
 
+function BadgeBucha() {
+  return (
+    <span
+      style={{
+        marginLeft: 6,
+        padding: "1px 6px",
+        borderRadius: 4,
+        fontSize: 10,
+        fontWeight: 700,
+        letterSpacing: 0.4,
+        background: "#e0e7ff",
+        color: "#3730a3",
+      }}
+    >
+      BUCHA
+    </span>
+  );
+}
+
 function BadgeCorImpressao({ cor }: { cor: Desenho["cor_impressao"] }) {
   if (!cor) {
     return <span style={{ color: "#9ca3af" }}>—</span>;
@@ -84,7 +103,10 @@ export function DesenhosList({ desenhos, onExcluido }: DesenhosListProps) {
       <tbody>
         {desenhos.map((desenho) => (
           <tr key={desenho.id} style={{ borderBottom: "1px solid #f1f2f4" }}>
-            <td style={{ padding: "8px 4px" }}>{desenho.codigo_interno}</td>
+            <td style={{ padding: "8px 4px" }}>
+              {desenho.codigo_interno}
+              {desenho.tipo === "bucha" && <BadgeBucha />}
+            </td>
             <td style={{ padding: "8px 4px" }}>{desenho.cliente ?? "—"}</td>
             <td style={{ padding: "8px 4px" }}>{desenho.pedido ?? "—"}</td>
             <td style={{ padding: "8px 4px" }}>
@@ -100,6 +122,12 @@ export function DesenhosList({ desenhos, onExcluido }: DesenhosListProps) {
             <td style={{ padding: "8px 4px" }}>
               {desenho.encontrado && (
                 <Link to={`/desenhos/${desenho.id}`}>Abrir</Link>
+              )}
+              {desenho.tipo === "bucha" && (
+                <>
+                  {" "}
+                  <Link to={`/buchas/${desenho.id}`}>Especificação</Link>
+                </>
               )}
               {" "}
               <button

@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { CadastroBuchasPage } from "@/pages/CadastroBuchas/CadastroBuchasPage";
 import { CadastroManualPage } from "@/pages/CadastroManual/CadastroManualPage";
+import { EspecificacaoBuchaPage } from "@/pages/EspecificacaoBucha/EspecificacaoBuchaPage";
 import { HomePage } from "@/pages/Home/HomePage";
 import { ImprimirPage } from "@/pages/Imprimir/ImprimirPage";
 import { LoginPage } from "@/pages/Login/LoginPage";
@@ -23,6 +25,8 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<RotaProtegida><HomePage /></RotaProtegida>} />
       <Route path="/cadastro-manual" element={<RotaProtegida><CadastroManualPage /></RotaProtegida>} />
+      <Route path="/cadastro-buchas" element={<RotaProtegida><CadastroBuchasPage /></RotaProtegida>} />
+      <Route path="/buchas/:id" element={<RotaProtegida><EspecificacaoBuchaPage /></RotaProtegida>} />
       <Route path="/desenhos/:id" element={<RotaProtegida><ViewerPage /></RotaProtegida>} />
       <Route path="/imprimir/:cor" element={<RotaProtegida><ImprimirPage /></RotaProtegida>} />
     </Routes>
