@@ -23,6 +23,14 @@ class Desenho(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     codigo_interno: Mapped[str] = mapped_column(String, index=True)
+    # "desenho" (padrao) = matriz com desenho tecnico do cliente, casado
+    # com um PDF enviado. "bucha" = bucha/blank sem desenho, cuja ficha
+    # de producao e GERADA pelo sistema (ver app/ficha e
+    # app/services/ficha) e ja nasce carimbada. O discriminador muda dois
+    # comportamentos: /processar nunca sobrescreve o PDF/ficha de uma
+    # bucha (so atualiza rastreabilidade), e a bucha tem uma tela de
+    # edicao de especificacao propria.
+    tipo: Mapped[str] = mapped_column(String, default="desenho", server_default="desenho")
     pedido: Mapped[str | None] = mapped_column(String, nullable=True)
     item: Mapped[str | None] = mapped_column(String, nullable=True)
     os: Mapped[str | None] = mapped_column(String, nullable=True)

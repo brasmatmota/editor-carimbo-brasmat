@@ -9,6 +9,7 @@ class DesenhoRead(BaseModel):
 
     id: int
     codigo_interno: str
+    tipo: str  # "desenho" | "bucha"
     pedido: str | None
     item: str | None
     os: str | None

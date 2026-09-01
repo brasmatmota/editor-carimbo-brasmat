@@ -6,6 +6,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+import app.api.v1.endpoints.buchas as buchas_module
 import app.api.v1.endpoints.desenhos as desenhos_module
 import app.api.v1.endpoints.uploads as uploads_module
 import app.storage.supabase_storage as storage_module
@@ -30,6 +31,7 @@ def ambiente_isolado(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     settings = Settings()
     monkeypatch.setattr(uploads_module, "get_settings", lambda: settings)
     monkeypatch.setattr(desenhos_module, "get_settings", lambda: settings)
+    monkeypatch.setattr(buchas_module, "get_settings", lambda: settings)
 
     fake = StorageFake()
     for nome_funcao in ("salvar", "ler", "existe", "listar", "mais_recente"):

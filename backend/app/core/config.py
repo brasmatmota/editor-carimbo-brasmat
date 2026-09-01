@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     # nao mais Path, ja que nao sao mais caminhos de disco local.
     uploads_prefix_excel: str = "uploads/excel"
     uploads_prefix_pdfs: str = "uploads/pdfs"
+    # PDFs de pedido de compra de bucha/blank (varios itens por arquivo) -
+    # guardados so como referencia/rastreabilidade; a ficha gerada de cada
+    # item vai para uploads_prefix_pdfs como qualquer "desenho".
+    uploads_prefix_pedidos_bucha: str = "uploads/pedidos-bucha"
     generated_prefix: str = "generated"
 
     cors_origins: list[str] = ["http://localhost:5173"]

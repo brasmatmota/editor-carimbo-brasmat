@@ -139,4 +139,14 @@ que será feito, implementar, validar, só depois avançar.
 ## Roadmap detalhado
 
 Ver [`ARQUITETURA.md`](ARQUITETURA.md#roadmap-de-etapas-conforme-briefing-do-projeto)
-para o desdobramento em 9 etapas técnicas e o status atual de cada uma.
+para o desdobramento em etapas técnicas e o status atual de cada uma.
+
+## Adendo — buchas e blanks (Etapa 11, 2026-09)
+
+Além das matrizes com desenho técnico, a empresa também vende **buchas de
+metal duro** e **blanks** (peças cilíndricas: Ø externo × furo ×
+comprimento), que não têm desenho. Para esses, o sistema **gera uma ficha
+de produção** no lugar do desenho, a partir do PDF de pedido do cliente
+mais os poucos dados que não constam nele (em bruto ou blank; se as
+medidas já vêm com sobremetal), e grava o carimbo automaticamente. Regras
+e decisões técnicas em [`ARQUITETURA.md`](ARQUITETURA.md), Etapa 11.

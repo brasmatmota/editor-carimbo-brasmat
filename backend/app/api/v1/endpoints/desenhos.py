@@ -18,6 +18,7 @@ from storage3.exceptions import StorageApiError
 from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.desenho import Desenho
+from app.models.especificacao_bucha import EspecificacaoBucha
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
 from app.models.recorte import Recorte
@@ -102,8 +103,15 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
         desenho.quantidade = resultado.registro.quantidade
         desenho.cliente = resultado.registro.cliente
         desenho.entrega = resultado.registro.entrega
-        desenho.nome_arquivo_pdf = resultado.nome_pdf
-        desenho.encontrado = resultado.encontrado
+
+        # Buchas nao participam do matching por nome de arquivo: a ficha
+        # ja foi gerada e o carimbo ja foi gravado no cadastro (ver
+        # endpoints/buchas.py). A planilha so atualiza a rastreabilidade
+        # acima - mexer em nome_arquivo_pdf/encontrado aqui apagaria a
+        # ficha da fila.
+        if desenho.tipo != "bucha":
+            desenho.nome_arquivo_pdf = resultado.nome_pdf
+            desenho.encontrado = resultado.encontrado
 
     db.commit()
 
@@ -111,7 +119,7 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
     # inicial usa essa resposta pra substituir a lista exibida, entao
     # devolver so o lote de agora faria os desenhos de planilhas
     # anteriores sumirem da tela ate a proxima recarga da pagina.
-    return [_para_leitura(desenho) for desenho in db.query(Desenho).all()]
+    return [para_leitura(desenho) for desenho in db.query(Desenho).all()]
 
 
 _EXTENSAO_PDF = ".pdf"
@@ -176,13 +184,13 @@ async def cadastrar_manual(
 
     db.commit()
     db.refresh(desenho)
-    return _para_leitura(desenho)
+    return para_leitura(desenho)
 
 
 @router.get("", summary="Lista os desenhos ja processados")
 def listar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
     desenhos = db.query(Desenho).order_by(Desenho.codigo_interno).all()
-    return [_para_leitura(desenho) for desenho in desenhos]
+    return [para_leitura(desenho) for desenho in desenhos]
 
 
 @router.delete("/{desenho_id}", status_code=204, summary="Apaga um desenho e tudo que depende dele")
@@ -214,6 +222,7 @@ def apagar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> None:
     db.query(Marcacao).filter(Marcacao.desenho_id == desenho_id).delete()
     db.query(Recorte).filter(Recorte.desenho_id == desenho_id).delete()
     db.query(Layout).filter(Layout.desenho_id == desenho_id).delete()
+    db.query(EspecificacaoBucha).filter(EspecificacaoBucha.desenho_id == desenho_id).delete()
     db.delete(desenho)
     db.commit()
 
@@ -390,7 +399,7 @@ def _cor_impressao(desenho: Desenho) -> str | None:
     return calcular_cor_impressao(data_no_carimbo).value
 
 
-def _para_leitura(desenho: Desenho) -> DesenhoRead:
+def para_leitura(desenho: Desenho) -> DesenhoRead:
     leitura = DesenhoRead.model_validate(desenho)
     leitura.cor_impressao = _cor_impressao(desenho)
     return leitura
@@ -474,6 +483,49 @@ def _valores_do_desenho(desenho: Desenho) -> dict[str, str]:
     }
 
 
+def _posicao_do_layout(layout: "Layout | LayoutEntrada") -> dict[str, float | str]:
+    """Converte o Layout (ou LayoutEntrada) no dict de posicao que
+    `pdf_writer.gravar_carimbo` espera - mesma montagem usada por
+    preview, gravar e gravar-marcacoes (e por endpoints/buchas.py)."""
+    return {
+        "pagina": layout.pagina,
+        "x": layout.x,
+        "y": layout.y,
+        "largura": layout.largura,
+        "altura": layout.altura,
+        "rotacao": layout.rotacao,
+        "alinhamento": layout.alinhamento,
+        "fundo_branco": layout.fundo_branco,
+        "posicao_rodape": layout.posicao_rodape,
+    }
+
+
+def regravar_saida(db: Session, desenho: Desenho, layout: Layout | None) -> None:
+    """Regenera o PDF de saida (`generated/`) a partir do ORIGINAL:
+    recortes -> carimbo (se `layout`) -> marcacoes, na ordem em que cada
+    camada e desenhada (recorte edita o desenho; carimbo e marcacoes sao
+    camadas por cima). Nao mexe em flags nem commita - quem chama decide.
+    Reaproveitado por `gravar_desenho`, `gravar_marcacoes_desenho` e
+    endpoints/buchas.py."""
+    settings = get_settings()
+    try:
+        conteudo = storage.ler(f"{settings.uploads_prefix_pdfs}/{desenho.nome_arquivo_pdf}")
+    except StorageApiError as erro:
+        raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
+
+    conteudo = aplicar_recortes(conteudo, _recortes_do_desenho(db, desenho.id))
+    if layout is not None:
+        conteudo = gravar_carimbo(
+            conteudo, template_padrao(), _valores_do_desenho(desenho), _posicao_do_layout(layout)
+        )
+    conteudo = gravar_marcacoes(conteudo, _marcacoes_do_desenho(db, desenho.id))
+    storage.salvar(
+        f"{settings.generated_prefix}/{_nome_arquivo_gerado(desenho)}",
+        conteudo,
+        content_type="application/pdf",
+    )
+
+
 @router.post(
     "/{desenho_id}/preview",
     summary="Gera uma previa do carimbo na posicao informada - nunca grava/persiste nada",
@@ -499,23 +551,12 @@ def previsualizar_carimbo(
     except StorageApiError as erro:
         raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
 
-    posicao = {
-        "pagina": entrada.pagina,
-        "x": entrada.x,
-        "y": entrada.y,
-        "largura": entrada.largura,
-        "altura": entrada.altura,
-        "rotacao": entrada.rotacao,
-        "alinhamento": entrada.alinhamento,
-        "fundo_branco": entrada.fundo_branco,
-        "posicao_rodape": entrada.posicao_rodape,
-    }
     # Recortes ja confirmados entram na previa tambem - o usuario posiciona
     # o carimbo olhando pro desenho como ele vai ficar de verdade (com o
     # espaco que o recorte abriu), nao pro desenho original intacto.
     conteudo_com_recortes = aplicar_recortes(conteudo_entrada, _recortes_do_desenho(db, desenho_id))
     conteudo_previa = gravar_carimbo(
-        conteudo_com_recortes, template_padrao(), _valores_do_desenho(desenho), posicao
+        conteudo_com_recortes, template_padrao(), _valores_do_desenho(desenho), _posicao_do_layout(entrada)
     )
     return Response(content=conteudo_previa, media_type="application/pdf")
 
@@ -530,46 +571,17 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
     if layout is None:
         raise HTTPException(400, "Salve a posicao do carimbo antes de gravar.")
 
-    settings = get_settings()
-    try:
-        conteudo_entrada = storage.ler(f"{settings.uploads_prefix_pdfs}/{desenho.nome_arquivo_pdf}")
-    except StorageApiError as erro:
-        raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
-
-    posicao = {
-        "pagina": layout.pagina,
-        "x": layout.x,
-        "y": layout.y,
-        "largura": layout.largura,
-        "altura": layout.altura,
-        "rotacao": layout.rotacao,
-        "alinhamento": layout.alinhamento,
-        "fundo_branco": layout.fundo_branco,
-        "posicao_rodape": layout.posicao_rodape,
-    }
-
     # Regrava sempre a partir do PDF original (nunca do ultimo gerado) e
     # reaplica recortes e marcacoes existentes junto com o carimbo - assim
     # "Gravar carimbo" nunca apaga o que ja foi confirmado nessas outras
     # camadas (ver /gravar-marcacoes, que faz o mesmo na direcao oposta).
-    # Recortes vem PRIMEIRO: eles editam o proprio desenho original (abrem
-    # espaco), carimbo e marcacoes sao camadas desenhadas por cima depois.
-    conteudo_saida = aplicar_recortes(conteudo_entrada, _recortes_do_desenho(db, desenho_id))
-    conteudo_saida = gravar_carimbo(
-        conteudo_saida, template_padrao(), _valores_do_desenho(desenho), posicao
-    )
-    conteudo_saida = gravar_marcacoes(conteudo_saida, _marcacoes_do_desenho(db, desenho_id))
-    storage.salvar(
-        f"{settings.generated_prefix}/{_nome_arquivo_gerado(desenho)}",
-        conteudo_saida,
-        content_type="application/pdf",
-    )
+    regravar_saida(db, desenho, layout)
 
     desenho.carimbado = True
     desenho.carimbado_em = datetime.now(timezone.utc)
     db.commit()
     db.refresh(desenho)
-    return _para_leitura(desenho)
+    return para_leitura(desenho)
 
 
 @router.get("/{desenho_id}/pdf-gerado", summary="Retorna os bytes do PDF ja carimbado e/ou marcado")
@@ -709,51 +721,19 @@ def gravar_marcacoes_desenho(desenho_id: int, db: Session = Depends(get_db)) -> 
     if not marcacoes:
         raise HTTPException(400, "Desenhe ao menos uma marcacao antes de gravar.")
 
-    settings = get_settings()
-    try:
-        conteudo_entrada = storage.ler(f"{settings.uploads_prefix_pdfs}/{desenho.nome_arquivo_pdf}")
-    except StorageApiError as erro:
-        raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
-
-    # Recortes sempre reaplicados (mesma logica de /gravar: nao tem um
-    # "confirmar recorte" separado - ele ja e persistido no momento em
-    # que o usuario solta a colagem na tela, igual marcacoes).
-    conteudo_saida = aplicar_recortes(conteudo_entrada, _recortes_do_desenho(db, desenho_id))
-
     # So reaplica o carimbo se ele ja tiver sido gravado explicitamente
     # antes (nao basta existir um Layout salvo - salvar posicao e uma
     # acao diferente de confirmar a gravacao, ver /gravar). Assim
     # "Gravar marcacoes" nunca grava um carimbo que o usuario ainda nao
-    # confirmou.
+    # confirmou. `regravar_saida` ja reaplica recortes e marcacoes.
     layout = db.query(Layout).filter(Layout.desenho_id == desenho_id).first()
-    if desenho.carimbado and layout is not None:
-        posicao = {
-            "pagina": layout.pagina,
-            "x": layout.x,
-            "y": layout.y,
-            "largura": layout.largura,
-            "altura": layout.altura,
-            "rotacao": layout.rotacao,
-            "alinhamento": layout.alinhamento,
-            "fundo_branco": layout.fundo_branco,
-            "posicao_rodape": layout.posicao_rodape,
-        }
-        conteudo_saida = gravar_carimbo(
-            conteudo_saida, template_padrao(), _valores_do_desenho(desenho), posicao
-        )
-
-    conteudo_saida = gravar_marcacoes(conteudo_saida, marcacoes)
-    storage.salvar(
-        f"{settings.generated_prefix}/{_nome_arquivo_gerado(desenho)}",
-        conteudo_saida,
-        content_type="application/pdf",
-    )
+    regravar_saida(db, desenho, layout if desenho.carimbado else None)
 
     desenho.marcacoes_gravadas = True
     desenho.marcacoes_gravadas_em = datetime.now(timezone.utc)
     db.commit()
     db.refresh(desenho)
-    return _para_leitura(desenho)
+    return para_leitura(desenho)
 
 
 @router.post(
@@ -776,7 +756,7 @@ def concluir_impressao_individual(desenho_id: int, db: Session = Depends(get_db)
     desenho.impresso_em = datetime.now(timezone.utc)
     db.commit()
     db.refresh(desenho)
-    return _para_leitura(desenho)
+    return para_leitura(desenho)
 
 
 def _nome_arquivo_agrupado(cor: str | None, extensao: str) -> str:

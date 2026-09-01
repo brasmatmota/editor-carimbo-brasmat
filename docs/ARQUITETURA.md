@@ -27,9 +27,11 @@ editor-carimbo/
 | `models/` | Entidades persistidas (SQLAlchemy). |
 | `schemas/` | Contratos de entrada/saída da API (Pydantic). |
 | `stamp/` | **Domínio do carimbo**: estrutura de campos, template, escalonamento. |
+| `ficha/` | **Domínio da ficha de produção** (buchas/blanks, Etapa 11): enums, dimensões, notas. Sem `fitz`, sem ORM. Irmão de `stamp/`. |
 | `services/excel/` | Leitura e validação da planilha Excel (recebe/retorna bytes). |
 | `services/matching/` | Associação automática Excel ↔ PDF (por nome de arquivo, não path). |
-| `services/pdf/` | Leitura (preview) e escrita (gravação do carimbo e das marcações) em PDFs (bytes in/out). |
+| `services/pdf/` | Leitura (texto/preview) e escrita (gravação do carimbo e das marcações) em PDFs (bytes in/out). |
+| `services/ficha/` | Parser da descrição de bucha no PDF do pedido + geração da ficha em PDF (PyMuPDF). Bytes/dados in/out. |
 | `services/vision/` | Sugestão de posição via OpenCV — nunca escreve no PDF. |
 
 **Por que essa separação:** cada camada tem um único motivo para mudar.
@@ -162,3 +164,32 @@ Frontend em `http://localhost:5173`.
   gravação separada da do carimbo (`model Marcacao`, ver decisão técnica
   6 acima). Não fazia parte do briefing original - adicionada a pedido do
   usuário em 2026-08-03.
+- [x] Etapa 11 — Fichas de produção para buchas e blanks: peças
+  cilíndricas (Ø externo × furo × comprimento) sem desenho técnico. O
+  usuário envia o PDF de pedido do cliente (vários itens), o parser
+  (`services/ficha/descricao_parser.py`, formatos `EXT/INT/COMP` e
+  `D/d/L`) lê as linhas, o usuário confere/completa e vincula cada uma a
+  um item da fila (a rastreabilidade sai da planilha do ERP). O sistema
+  então **gera a ficha** (`services/ficha/ficha_generator.py` — desenho
+  esquemático cotado, PyMuPDF), cria o `Layout` numa zona reservada da
+  própria ficha e **grava o carimbo automaticamente** — a bucha nasce
+  direto na fila "Aguardando impressão". A ficha carrega só o conteúdo de
+  engenharia (código, descrição, cotas = medida final do cliente, notas
+  de acabamento); cliente/OS/quantidade/entrega entram por cima via
+  carimbo, como num desenho. `Desenho.tipo` (`"desenho"` | `"bucha"`)
+  discrimina; `model EspecificacaoBucha` (um-para-um). Adicionada a
+  pedido do usuário em 2026-09.
+  - **Carimbo automático não viola a decisão técnica 2** ("a IA nunca
+    escreve no PDF"): não há IA nem visão computacional envolvida — a
+    zona do carimbo é definida por nós dentro da ficha, e a validação do
+    usuário acontece no passo de conferência dos itens antes de gerar.
+  - **A ficha nunca mostra medida com sobremetal calculada pelo sistema**
+    — o sobremetal é regra da produção, combinada fora do sistema. A
+    ficha traz sempre a cota final do cliente + uma nota genérica de
+    acabamento.
+  - OCR de PDF sem texto (ex: pedidos gerados por "Imprimir para PDF"
+    com o texto vetorizado) foi **descartado no servidor**
+    (`rapidocr-onnxruntime` conflita com `opencv-python-headless`;
+    `pytesseract` exige binário de sistema no Render). Nesse caso a tela
+    de cadastro abre a pré-visualização do PDF ao lado para digitação
+    manual. OCR no navegador (tesseract.js) fica como evolução futura.

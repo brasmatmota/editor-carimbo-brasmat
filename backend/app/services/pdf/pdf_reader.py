@@ -1,18 +1,24 @@
 """
-Leitura e renderizacao de PDFs para exibicao no visualizador.
+Leitura de PDFs (extracao de texto) para exibicao/parsing.
 
-Usa PyMuPDF (fitz) para extrair paginas como imagem (para o preview)
-e metadados (dimensoes, numero de paginas). Nao faz nenhuma escrita
-no arquivo - isso e responsabilidade de pdf_writer.py.
-
-Implementacao completa prevista para a etapa "Visualizador de PDF".
+Usa PyMuPDF (fitz). Nao faz nenhuma escrita no arquivo - isso e
+responsabilidade de pdf_writer.py. Trabalha com bytes (o PDF vem do
+Supabase Storage, ver app/storage).
 """
-from pathlib import Path
+import fitz
 
 
-def obter_metadados(caminho_pdf: Path) -> dict:
-    """Retorna dimensoes e numero de paginas do PDF.
+def extrair_texto(conteudo_pdf: bytes) -> str:
+    """Texto de todas as paginas, uma por linha em branco entre elas.
 
-    TODO (etapa Visualizador): implementar com PyMuPDF.
+    Retorna "" quando o PDF nao tem camada de texto (ex: gerado por
+    "Imprimir para PDF" com o texto convertido em vetor, ou escaneado) -
+    o chamador decide o que fazer (cair para entrada manual).
     """
-    raise NotImplementedError("Sera implementado na etapa de Visualizador de PDF")
+    with fitz.open(stream=conteudo_pdf, filetype="pdf") as documento:
+        return "\n".join(pagina.get_text() for pagina in documento)
+
+
+def contar_paginas(conteudo_pdf: bytes) -> int:
+    with fitz.open(stream=conteudo_pdf, filetype="pdf") as documento:
+        return documento.page_count
