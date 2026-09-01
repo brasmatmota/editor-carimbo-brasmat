@@ -30,6 +30,27 @@ def _bucket():
     return _cliente().storage.from_(get_settings().supabase_storage_bucket)
 
 
+# A API do Supabase Storage devolve no maximo 100 objetos por chamada de
+# `list()` (padrao, ordenado por nome) e TRUNCA em silencio - sem
+# paginar, arquivos "no fim da lista" somem do matching Excel x PDF e de
+# `mais_recente`. Bug real: a partir de ~100 PDFs no bucket, uploads
+# novos (nomes G*/H*, alfabeticamente tardios) nunca casavam.
+_TAMANHO_PAGINA = 100
+
+
+def _listar_tudo(prefixo: str) -> list[dict]:
+    """Todos os objetos sob o prefixo, paginando ate a ultima pagina vir
+    incompleta."""
+    todos: list[dict] = []
+    deslocamento = 0
+    while True:
+        pagina = _bucket().list(prefixo, {"limit": _TAMANHO_PAGINA, "offset": deslocamento})
+        todos.extend(pagina)
+        if len(pagina) < _TAMANHO_PAGINA:
+            return todos
+        deslocamento += _TAMANHO_PAGINA
+
+
 def salvar(caminho: str, conteudo: bytes, content_type: str = "application/octet-stream") -> None:
     """Grava (ou sobrescreve) um arquivo no bucket."""
     _bucket().upload(caminho, conteudo, {"upsert": "true", "content-type": content_type})
@@ -41,13 +62,12 @@ def ler(caminho: str) -> bytes:
 
 def existe(caminho: str) -> bool:
     pasta, _, nome = caminho.rpartition("/")
-    arquivos = _bucket().list(pasta or None)
-    return any(arquivo["name"] == nome for arquivo in arquivos)
+    return any(arquivo["name"] == nome for arquivo in _listar_tudo(pasta))
 
 
 def listar(prefixo: str) -> list[str]:
     """Nomes completos (com prefixo) dos arquivos sob essa pasta."""
-    arquivos = _bucket().list(prefixo)
+    arquivos = _listar_tudo(prefixo)
     return [f"{prefixo}/{arquivo['name']}" for arquivo in arquivos if arquivo.get("id")]
 
 
@@ -56,8 +76,7 @@ def mais_recente(prefixo: str) -> str | None:
     pasta, ou None se vazia - usado para achar "a ultima planilha
     enviada" sem depender de mtime de disco local.
     """
-    arquivos = _bucket().list(prefixo)
-    arquivos = [arquivo for arquivo in arquivos if arquivo.get("id")]
+    arquivos = [arquivo for arquivo in _listar_tudo(prefixo) if arquivo.get("id")]
     if not arquivos:
         return None
 
