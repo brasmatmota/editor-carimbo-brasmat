@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
@@ -11,14 +10,12 @@ import type { Desenho, RegistroExcel } from "@/types";
 type Estado = "ocioso" | "enviando" | "erro";
 
 /**
- * Tela inicial: upload do Excel e dos PDFs.
- * Assim que houver planilha lida e ao menos um PDF enviado, o matching
- * e disparado automaticamente (POST /desenhos/processar) e o resultado
- * persistido e exibido - sem precisar de um botao extra. Ao carregar a
- * pagina, tambem busca o que ja foi processado em uma sessao anterior -
- * sem isso, o resultado persistido ficaria invisivel apos um reload.
+ * Importação (planilha + PDFs) e fila de desenhos - antiga HomePage,
+ * movida para /desenhos quando o Painel (Dashboard) virou a tela
+ * inicial. Mesmo comportamento: enviar qualquer um dos dois dispara o
+ * matching automaticamente (POST /desenhos/processar), sem botão extra.
  */
-export function HomePage() {
+export function DesenhosPage() {
   const [estadoExcel, setEstadoExcel] = useState<Estado>("ocioso");
   const [registros, setRegistros] = useState<RegistroExcel[] | null>(null);
   const [erroExcel, setErroExcel] = useState<string | null>(null);
@@ -76,12 +73,6 @@ export function HomePage() {
   }
 
   useEffect(() => {
-    // Dispara ao enviar QUALQUER um dos dois (planilha ou PDFs), nao so
-    // quando os dois acontecem na mesma visita a pagina - o backend ja
-    // usa a planilha mais recente salva em disco, entao enviar so um
-    // PDF novo (com a planilha de uma sessao anterior) tem que
-    // reprocessar do mesmo jeito. Sem isso, adicionar um PDF depois de
-    // recarregar a pagina nao atualizava a tabela de desenhos.
     const houveEnvio = registros !== null || (arquivosSalvos?.length ?? 0) > 0;
     if (!houveEnvio) {
       return;
@@ -101,15 +92,9 @@ export function HomePage() {
 
   return (
     <div>
-      <h1 style={{ marginBottom: 4 }}>Bem-vindo</h1>
-      <p style={{ color: "#6b7280", marginBottom: 8 }}>
-        Envie a planilha do ERP e os desenhos em PDF para começar.
-      </p>
-      <p style={{ marginBottom: 8, fontSize: 14 }}>
-        Só um item? <Link to="/cadastro-manual">Cadastre manualmente</Link> em vez de montar uma planilha.
-      </p>
-      <p style={{ marginBottom: 24, fontSize: 14 }}>
-        Pedido de buchas ou blanks? <Link to="/cadastro-buchas">Gere as fichas de produção</Link>.
+      <h1 style={{ marginBottom: 4 }}>Desenhos</h1>
+      <p style={{ color: "var(--cor-texto-fraco)", marginBottom: 24 }}>
+        Envie a planilha do ERP e os desenhos em PDF para casar automaticamente.
       </p>
 
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>

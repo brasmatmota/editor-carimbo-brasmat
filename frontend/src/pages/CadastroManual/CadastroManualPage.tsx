@@ -57,7 +57,7 @@ export function CadastroManualPage() {
   return (
     <div style={{ maxWidth: 520 }}>
       <p style={{ marginBottom: 16 }}>
-        <Link to="/">← Voltar para a lista</Link>
+        <Link to="/desenhos">← Voltar para a lista</Link>
       </p>
 
       <h1 style={{ marginBottom: 4 }}>Cadastrar item manualmente</h1>

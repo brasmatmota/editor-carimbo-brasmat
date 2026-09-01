@@ -164,7 +164,7 @@ export function CadastroBuchasPage() {
         };
       });
       await apiPostJson<Desenho[]>("/buchas", { itens });
-      navigate("/");
+      navigate("/desenhos");
     } catch (e) {
       setErro(e instanceof ApiError ? e.message : "Falha ao gerar as fichas.");
       setEnviando(false);
@@ -176,7 +176,7 @@ export function CadastroBuchasPage() {
   return (
     <div style={{ maxWidth: mostrarPdf ? 1180 : 820 }}>
       <p style={{ marginBottom: 16 }}>
-        <Link to="/">← Voltar para a lista</Link>
+        <Link to="/desenhos">← Voltar para a lista</Link>
       </p>
       <h1 style={{ marginBottom: 4 }}>Pedido de buchas / blanks</h1>
       <p style={{ color: "#6b7280", marginBottom: 20 }}>

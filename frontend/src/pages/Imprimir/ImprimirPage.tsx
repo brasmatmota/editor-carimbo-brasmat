@@ -110,7 +110,7 @@ export function ImprimirPage() {
       await apiPost(`/desenhos/concluir-impressao${parametro}`);
       // Sai desta tela para a lista - o grupo concluido nao aparece mais
       // aqui, evitando reimprimir por engano (ver aba "Impressos").
-      navigate("/");
+      navigate("/desenhos");
     } catch (erro) {
       setErroConcluir(erro instanceof ApiError ? erro.message : "Falha ao concluir a impressão.");
       setConcluindo(false);
@@ -120,7 +120,7 @@ export function ImprimirPage() {
   return (
     <div>
       <p className="sem-impressao" style={{ marginBottom: 16 }}>
-        <Link to="/">← Voltar para a lista</Link>
+        <Link to="/desenhos">← Voltar para a lista</Link>
       </p>
 
       <h1 className="sem-impressao" style={{ marginBottom: 4 }}>

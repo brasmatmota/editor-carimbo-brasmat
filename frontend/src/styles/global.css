@@ -1,6 +1,26 @@
 :root {
   color-scheme: light;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  /* Paleta compartilhada pelo shell (Sidebar/AppLayout) e pelas telas
+     novas (Dashboard). Telas mais antigas continuam com estilo inline
+     proprio de proposito - trocar tudo de uma vez seria um retrabalho
+     grande sem ganho imediato; migram aos poucos conforme forem mexidas. */
+  --cor-fundo: #f5f6f8;
+  --cor-superficie: #ffffff;
+  --cor-borda: #e2e4e8;
+  --cor-texto: #1a1d21;
+  --cor-texto-fraco: #6b7280;
+  --cor-destaque: #1d4ed8;
+  --cor-destaque-fraco: #eff4ff;
+  --cor-alerta: #b91c1c;
+  --cor-alerta-fraco: #fef2f2;
+  --cor-sidebar: #13223f;
+  --cor-sidebar-hover: #1d2f52;
+  --cor-sidebar-texto: #aebbd6;
+  --cor-sidebar-texto-ativo: #ffffff;
+  --raio-card: 10px;
+  --sombra-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 16px rgba(15, 23, 42, 0.05);
 }
 
 * {
@@ -10,8 +30,103 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background-color: #f5f6f8;
-  color: #1a1d21;
+  background-color: var(--cor-fundo);
+  color: var(--cor-texto);
+}
+
+.card {
+  background: var(--cor-superficie);
+  border: 1px solid var(--cor-borda);
+  border-radius: var(--raio-card);
+  box-shadow: var(--sombra-card);
+}
+
+/* Shell da aplicacao (AppLayout + Sidebar). Precisa ser CSS de verdade
+   (nao inline) por causa do hover/estado ativo dos links. */
+.sidebar {
+  background: var(--cor-sidebar);
+  color: var(--cor-sidebar-texto);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  transition: width 0.15s ease;
+}
+
+.sidebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.sidebar-toggle {
+  background: none;
+  border: none;
+  color: var(--cor-sidebar-texto);
+  cursor: pointer;
+  font-size: 16px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+
+.sidebar-toggle:hover {
+  background: var(--cor-sidebar-hover);
+  color: #fff;
+}
+
+.sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+}
+
+.sidebar-link {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  color: var(--cor-sidebar-texto);
+  text-decoration: none;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  border-left: 3px solid transparent;
+}
+
+.sidebar-link:hover {
+  background: var(--cor-sidebar-hover);
+  color: #fff;
+}
+
+.sidebar-link.ativo {
+  background: var(--cor-sidebar-hover);
+  color: var(--cor-sidebar-texto-ativo);
+  border-left-color: #60a5fa;
+  font-weight: 600;
+}
+
+.sidebar-link .icone {
+  font-size: 16px;
+  flex-shrink: 0;
+  width: 18px;
+  text-align: center;
+}
+
+.topbar {
+  background: var(--cor-superficie);
+  border-bottom: 1px solid var(--cor-borda);
+  padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 /* Impressao em lote (ImprimirPage): esconde a interface do app e
@@ -27,6 +142,7 @@ body {
   }
 
   header,
+  .sidebar,
   .sem-impressao {
     display: none !important;
   }

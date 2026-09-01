@@ -3,8 +3,9 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { CadastroBuchasPage } from "@/pages/CadastroBuchas/CadastroBuchasPage";
 import { CadastroManualPage } from "@/pages/CadastroManual/CadastroManualPage";
+import { DashboardPage } from "@/pages/Dashboard/DashboardPage";
+import { DesenhosPage } from "@/pages/Desenhos/DesenhosPage";
 import { EspecificacaoBuchaPage } from "@/pages/EspecificacaoBucha/EspecificacaoBuchaPage";
-import { HomePage } from "@/pages/Home/HomePage";
 import { ImprimirPage } from "@/pages/Imprimir/ImprimirPage";
 import { LoginPage } from "@/pages/Login/LoginPage";
 import { ViewerPage } from "@/pages/Viewer/ViewerPage";
@@ -23,7 +24,8 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-      <Route path="/" element={<RotaProtegida><HomePage /></RotaProtegida>} />
+      <Route path="/" element={<RotaProtegida><DashboardPage /></RotaProtegida>} />
+      <Route path="/desenhos" element={<RotaProtegida><DesenhosPage /></RotaProtegida>} />
       <Route path="/cadastro-manual" element={<RotaProtegida><CadastroManualPage /></RotaProtegida>} />
       <Route path="/cadastro-buchas" element={<RotaProtegida><CadastroBuchasPage /></RotaProtegida>} />
       <Route path="/buchas/:id" element={<RotaProtegida><EspecificacaoBuchaPage /></RotaProtegida>} />

@@ -645,7 +645,7 @@ export function ViewerPage() {
   return (
     <div>
       <p className="sem-impressao" style={{ marginBottom: 16 }}>
-        <Link to="/">← Voltar para a lista</Link>
+        <Link to="/desenhos">← Voltar para a lista</Link>
       </p>
 
       <h1 className="sem-impressao" style={{ marginBottom: 4 }}>

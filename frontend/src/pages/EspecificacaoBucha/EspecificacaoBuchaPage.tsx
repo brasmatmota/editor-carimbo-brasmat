@@ -96,7 +96,7 @@ export function EspecificacaoBuchaPage() {
   return (
     <div style={{ maxWidth: 820 }}>
       <p style={{ marginBottom: 16 }}>
-        <Link to="/">← Voltar para a lista</Link>
+        <Link to="/desenhos">← Voltar para a lista</Link>
       </p>
       <h1 style={{ marginBottom: 4 }}>Editar bucha</h1>
       <p style={{ color: "#6b7280", marginBottom: 20 }}>
