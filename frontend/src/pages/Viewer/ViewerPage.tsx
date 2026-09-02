@@ -3,7 +3,8 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { BotaoAtivo } from "@/components/common/BotaoAtivo";
+import { BotaoAcao, BotaoFerramenta } from "@/components/common/BotaoFerramenta";
+import { Icone } from "@/components/common/Icone";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
 import { type ModoRecorte, RecortesLayer } from "@/components/common/RecortesLayer";
@@ -31,7 +32,7 @@ type ModoFerramenta = "mover" | Exclude<ModoMarcacao, null> | ModoRecorte | "pos
 // render mais abaixo) - reaproveitada tambem pra converter espessura de
 // pixels de tela pra pontos PDF (unidade que o backend usa), ja que
 // viewport.width = larguraDaPaginaEmPontos * ESCALA_RENDER.
-const ESCALA_RENDER = 1.5;
+const ESCALA_RENDER = 2;
 
 // Delay do debounce ao ajustar a espessura de uma marcacao ja selecionada
 // pelo slider - o evento de "range" dispara a cada pixel arrastado; sem
@@ -69,6 +70,7 @@ export function ViewerPage() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const documentoRef = useRef<PDFDocumentProxy | null>(null);
+  const tarefaRenderRef = useRef<{ promise: Promise<void>; cancel: () => void } | null>(null);
 
   const [desenho, setDesenho] = useState<Desenho | null>(null);
   const [numPaginas, setNumPaginas] = useState(0);
@@ -309,8 +311,26 @@ export function ViewerPage() {
     }
 
     let cancelado = false;
-    documento.getPage(paginaAtual).then(async (pagina) => {
+    (async () => {
+      // Aborta E ESPERA o render anterior sair antes de mexer no canvas -
+      // so `cancel()` nao basta (o PDF.js so larga o canvas de forma
+      // assincrona), e trocar canvas.width/height ou chamar render() com
+      // uma tarefa anterior ainda "presa" ao canvas dispara
+      // "Cannot use the same canvas during multiple render() operations".
+      const anterior = tarefaRenderRef.current;
+      if (anterior) {
+        anterior.cancel();
+        try {
+          await anterior.promise;
+        } catch {
+          /* RenderingCancelledException - esperado */
+        }
+      }
       if (cancelado) return;
+
+      const pagina = await documento.getPage(paginaAtual);
+      if (cancelado) return;
+
       const viewport = pagina.getViewport({ scale: ESCALA_RENDER });
       const contexto = canvas.getContext("2d");
       if (!contexto) return;
@@ -318,9 +338,17 @@ export function ViewerPage() {
       canvas.width = viewport.width;
       canvas.height = viewport.height;
       setPaginaPontos({ largura: viewport.width / ESCALA_RENDER, altura: viewport.height / ESCALA_RENDER });
-      await pagina.render({ canvasContext: contexto, viewport, canvas }).promise;
+
+      const tarefa = pagina.render({ canvasContext: contexto, viewport, canvas });
+      tarefaRenderRef.current = tarefa;
+      try {
+        await tarefa.promise;
+      } catch {
+        return;
+      }
+      if (tarefaRenderRef.current === tarefa) tarefaRenderRef.current = null;
       if (!cancelado) setCanvasVersao((atual) => atual + 1);
-    });
+    })();
 
     return () => {
       cancelado = true;
@@ -642,249 +670,219 @@ export function ViewerPage() {
     }
   }
 
+  const espessuraSelecionada =
+    marcacoesParaExibir.find((marcacao) => marcacao.id === marcacaoSelecionadaId)?.espessura ?? 1;
+
   return (
-    <div>
-      <p className="sem-impressao" style={{ marginBottom: 16 }}>
-        <Link to="/desenhos">← Voltar para a lista</Link>
-      </p>
-
-      <h1 className="sem-impressao" style={{ marginBottom: 4 }}>
-        {desenho?.codigo_interno ?? `Desenho #${id}`}
-      </h1>
-      {desenho?.cliente && (
-        <p className="sem-impressao" style={{ color: "#6b7280", marginBottom: 16 }}>
-          {desenho.cliente}
-        </p>
-      )}
-      {verGerado && (
-        <p className="sem-impressao" style={{ color: "#15803d", fontSize: 13, marginBottom: 12 }}>
-          Mostrando o PDF gerado (com carimbo e/ou marcações já gravados).
-        </p>
-      )}
-
-      {erro && <p className="sem-impressao" style={{ color: "#b91c1c" }}>{erro}</p>}
-
-      {!erro && numPaginas === 0 && (
-        <p className="sem-impressao" style={{ color: "#6b7280" }}>
-          Carregando PDF…
-        </p>
-      )}
-
-      {/* Toda a barra de acoes fica reunida aqui, ACIMA do PDF - antes
-          ficava espalhada (alinhamento/fundo/salvar abaixo do PDF,
-          gravar/imprimir mais abaixo ainda), obrigando a rolar a tela
-          pra frente e pra tras entre ajustar a caixa e clicar em salvar. */}
-      <div className="sem-impressao">
-        {numPaginas > 1 && (
-          <div style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center" }}>
-            <button
-              type="button"
-              disabled={paginaAtual <= 1}
-              onClick={() => setPaginaAtual((atual) => atual - 1)}
-            >
-              ← Anterior
-            </button>
-            <span style={{ fontSize: 14 }}>
-              Página {paginaAtual} de {numPaginas}
-            </span>
-            <button
-              type="button"
-              disabled={paginaAtual >= numPaginas}
-              onClick={() => setPaginaAtual((atual) => atual + 1)}
-            >
-              Próxima →
-            </button>
-          </div>
-        )}
-
-        {mostrarCaixa && mensagemSugestao && (
-          <p style={{ fontSize: 13, color: "#1d4ed8", marginBottom: 12 }}>💡 {mensagemSugestao}</p>
-        )}
+    <div className="viewer-shell">
+      <aside className="viewer-painel sem-impressao">
+        <div>
+          <p style={{ marginBottom: 8 }}>
+            <Link to="/desenhos">← Voltar para a lista</Link>
+          </p>
+          <h1 style={{ margin: "0 0 2px", fontSize: 20 }}>{desenho?.codigo_interno ?? `Desenho #${id}`}</h1>
+          {desenho?.cliente && (
+            <p style={{ color: "var(--cor-texto-fraco)", margin: 0, fontSize: 13 }}>{desenho.cliente}</p>
+          )}
+          {verGerado && (
+            <p style={{ color: "#15803d", fontSize: 12, margin: "6px 0 0" }}>
+              Mostrando o PDF gerado (carimbo e/ou marcações já gravados).
+            </p>
+          )}
+          {erro && <p style={{ color: "var(--cor-alerta)", fontSize: 13 }}>{erro}</p>}
+          {!erro && numPaginas === 0 && (
+            <p style={{ color: "var(--cor-texto-fraco)", fontSize: 13 }}>Carregando PDF…</p>
+          )}
+        </div>
 
         {mostrarFerramentasAnotacao && (
-          <div style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <BotaoAtivo ativo={modoFerramenta === "mover"} onClick={() => setModoFerramenta("mover")}>
-              Mover carimbo
-            </BotaoAtivo>
-            <BotaoAtivo ativo={modoFerramenta === "grifo"} onClick={() => setModoFerramenta("grifo")}>
-              Grifar
-            </BotaoAtivo>
-            <BotaoAtivo ativo={modoFerramenta === "rabisco"} onClick={() => setModoFerramenta("rabisco")}>
-              Rabiscar
-            </BotaoAtivo>
-            <BotaoAtivo ativo={modoFerramenta === "selecionar"} onClick={() => setModoFerramenta("selecionar")}>
-              Selecionar marcação
-            </BotaoAtivo>
+          <div className="grupo-ferramentas">
+            <h3>Ferramenta</h3>
+            <div className="grade-ferramentas">
+              <BotaoFerramenta icone="mover" rotulo="Mover carimbo" ativo={modoFerramenta === "mover"} onClick={() => setModoFerramenta("mover")} />
+              <BotaoFerramenta icone="grifar" rotulo="Grifar" ativo={modoFerramenta === "grifo"} onClick={() => setModoFerramenta("grifo")} />
+              <BotaoFerramenta icone="rabiscar" rotulo="Rabiscar" ativo={modoFerramenta === "rabisco"} onClick={() => setModoFerramenta("rabisco")} />
+              <BotaoFerramenta icone="selecionar" rotulo="Selec. marcação" ativo={modoFerramenta === "selecionar"} onClick={() => setModoFerramenta("selecionar")} />
+              <BotaoFerramenta icone="copiar" rotulo="Copiar área" ativo={modoFerramenta === "copiar"} onClick={() => setModoFerramenta("copiar")} />
+              <BotaoFerramenta icone="recortar" rotulo="Recortar área" ativo={modoFerramenta === "recortar"} onClick={() => setModoFerramenta("recortar")} />
+              <BotaoFerramenta icone="selecionar" rotulo="Selec. recorte" ativo={modoFerramenta === "selecionar-recorte"} onClick={() => setModoFerramenta("selecionar-recorte")} />
+            </div>
 
             {(modoFerramenta === "grifo" || modoFerramenta === "rabisco") && (
-              <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
-                Espessura
+              <div style={{ marginTop: 10 }}>
+                <label style={{ fontSize: 12, display: "block", marginBottom: 4 }}>Espessura</label>
                 <input
                   type="range"
                   min={1}
                   max={24}
                   value={espessuraPorTipo[modoFerramenta]}
                   onChange={(evento) => mudarEspessura(Number(evento.target.value))}
+                  style={{ width: "100%" }}
                 />
-              </label>
+                {modoFerramenta === "rabisco" && (
+                  <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+                    <input type="checkbox" checked={rabiscoLinhaReta} onChange={() => setRabiscoLinhaReta((a) => !a)} />
+                    Linha reta
+                  </label>
+                )}
+              </div>
             )}
 
-            {modoFerramenta === "rabisco" && (
-              <BotaoAtivo ativo={rabiscoLinhaReta} onClick={() => setRabiscoLinhaReta((atual) => !atual)}>
-                Linha reta
-              </BotaoAtivo>
-            )}
+            {modoFerramenta === "copiar" || modoFerramenta === "recortar" ? (
+              <p style={{ fontSize: 12, color: "var(--cor-texto-fraco)", margin: "8px 0 0" }}>
+                Arraste sobre a área que quer {modoFerramenta === "copiar" ? "copiar" : "recortar"} e clique para colar.
+              </p>
+            ) : null}
 
             {modoFerramenta === "selecionar" && marcacaoSelecionadaId != null && (
-              <>
-                <label style={{ fontSize: 13, display: "flex", gap: 6, alignItems: "center" }}>
-                  Espessura
-                  <input
-                    type="range"
-                    min={1}
-                    max={24}
-                    value={marcacoesParaExibir.find((marcacao) => marcacao.id === marcacaoSelecionadaId)?.espessura ?? 1}
-                    onChange={(evento) => mudarEspessura(Number(evento.target.value))}
-                  />
-                </label>
-                <button type="button" onClick={() => void apagarMarcacaoSelecionada()} style={{ fontSize: 13 }}>
-                  Apagar marcação
+              <div style={{ marginTop: 10 }}>
+                <label style={{ fontSize: 12, display: "block", marginBottom: 4 }}>Espessura da marcação</label>
+                <input
+                  type="range"
+                  min={1}
+                  max={24}
+                  value={espessuraSelecionada}
+                  onChange={(evento) => mudarEspessura(Number(evento.target.value))}
+                  style={{ width: "100%" }}
+                />
+                <button type="button" className="botao-acao" style={{ marginTop: 8 }} onClick={() => void apagarMarcacaoSelecionada()}>
+                  <Icone nome="lixeira" tamanho={16} /> Apagar marcação
                 </button>
-              </>
-            )}
-            {mensagemMarcacao && <span style={{ fontSize: 13, color: "#b91c1c" }}>{mensagemMarcacao}</span>}
-          </div>
-        )}
-
-        {mostrarFerramentasAnotacao && (
-          <div style={{ marginBottom: 12, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <BotaoAtivo ativo={modoFerramenta === "copiar"} onClick={() => setModoFerramenta("copiar")}>
-              Copiar área
-            </BotaoAtivo>
-            <BotaoAtivo ativo={modoFerramenta === "recortar"} onClick={() => setModoFerramenta("recortar")}>
-              Recortar área
-            </BotaoAtivo>
-            <BotaoAtivo
-              ativo={modoFerramenta === "selecionar-recorte"}
-              onClick={() => setModoFerramenta("selecionar-recorte")}
-            >
-              Selecionar recorte
-            </BotaoAtivo>
-
-            {(modoFerramenta === "copiar" || modoFerramenta === "recortar") && (
-              <span style={{ fontSize: 13, color: "#6b7280" }}>
-                Arraste sobre a área que quer {modoFerramenta === "copiar" ? "copiar" : "recortar"}.
-              </span>
+              </div>
             )}
 
             {modoFerramenta === "selecionar-recorte" && recorteSelecionadoId != null && (
-              <button type="button" onClick={() => void apagarRecorteSelecionado()} style={{ fontSize: 13 }}>
-                Apagar recorte
+              <button type="button" className="botao-acao" style={{ marginTop: 10 }} onClick={() => void apagarRecorteSelecionado()}>
+                <Icone nome="lixeira" tamanho={16} /> Apagar recorte
               </button>
             )}
-            {mensagemRecorte && <span style={{ fontSize: 13, color: "#b91c1c" }}>{mensagemRecorte}</span>}
+
+            {mensagemMarcacao && <p style={{ fontSize: 12, color: "var(--cor-alerta)", margin: "8px 0 0" }}>{mensagemMarcacao}</p>}
+            {mensagemRecorte && <p style={{ fontSize: 12, color: "var(--cor-alerta)", margin: "8px 0 0" }}>{mensagemRecorte}</p>}
           </div>
         )}
 
         {mostrarCaixa && (
-          <div style={{ marginBottom: 8, display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <span style={{ fontSize: 13, color: "#6b7280" }}>Alinhamento do conteúdo:</span>
-            <BotaoAtivo ativo={alinhamento === "esquerda"} onClick={() => setAlinhamento("esquerda")}>
-              Alinhar à esquerda
-            </BotaoAtivo>
-            <BotaoAtivo ativo={alinhamento === "centro"} onClick={() => setAlinhamento("centro")}>
-              Centralizar
-            </BotaoAtivo>
-            <BotaoAtivo ativo={alinhamento === "direita"} onClick={() => setAlinhamento("direita")}>
-              Alinhar à direita
-            </BotaoAtivo>
-            <span style={{ fontSize: 13, color: "#6b7280", marginLeft: 8 }}>Fundo:</span>
-            <BotaoAtivo ativo={!fundoBranco} onClick={() => setFundoBranco(false)}>
-              Transparente
-            </BotaoAtivo>
-            <BotaoAtivo ativo={fundoBranco} onClick={() => setFundoBranco(true)}>
-              Branco
-            </BotaoAtivo>
-            <span style={{ fontSize: 13, color: "#6b7280", marginLeft: 8 }}>Legenda "Impresso em":</span>
-            <BotaoAtivo
-              ativo={modoFerramenta === "posicionar-rodape"}
-              onClick={() => setModoFerramenta("posicionar-rodape")}
-            >
-              Posicionar (passe o mouse na borda da caixa)
-            </BotaoAtivo>
-            <span style={{ fontSize: 13, minWidth: 110, textAlign: "center" }}>
-              {ROTULO_POSICAO_RODAPE[posicaoRodape]}
-            </span>
-            <button type="button" onClick={() => setPosicaoRodape("automatico")} style={{ fontSize: 13 }}>
-              Automático
-            </button>
-          </div>
-        )}
-
-        {mostrarCaixa && (
-          <div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
-            <button type="button" onClick={() => void salvarPosicao()} disabled={salvando}>
-              {salvando ? "Salvando…" : "Salvar posição"}
-            </button>
-            <button type="button" onClick={cancelarEdicao} disabled={salvando}>
-              Cancelar
-            </button>
-            {mensagemSalvar && <span style={{ fontSize: 13 }}>{mensagemSalvar}</span>}
-          </div>
-        )}
-
-        {mostrarFerramentasAnotacao && marcacoes.length > 0 && (
-          <div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
-            <button type="button" onClick={() => void gravarMarcacoesNoPdf()} disabled={gravandoMarcacoes}>
-              {gravandoMarcacoes ? "Gravando…" : "Gravar marcações"}
-            </button>
-            {mensagemGravarMarcacoes && <span style={{ fontSize: 13 }}>{mensagemGravarMarcacoes}</span>}
-          </div>
-        )}
-
-        {layoutSalvo && (
-          <div style={{ marginBottom: 8, display: "flex", gap: 12, alignItems: "center" }}>
-            <button type="button" onClick={() => void gravarCarimbo()} disabled={gravando}>
-              {gravando ? "Gravando…" : "Gravar carimbo"}
-            </button>
-            {mensagemGravar && <span style={{ fontSize: 13 }}>{mensagemGravar}</span>}
-          </div>
-        )}
-
-        {temPdfGerado && (
-          <div style={{ marginBottom: 12, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
-            <button type="button" onClick={() => setVerGerado((atual) => !atual)}>
-              {verGerado ? "Ver original" : "Ver PDF gerado"}
-            </button>
-            {verGerado && (
-              <button type="button" onClick={() => window.print()}>
-                Imprimir
-              </button>
+          <div className="grupo-ferramentas">
+            <h3>Carimbo</h3>
+            {mensagemSugestao && (
+              <p style={{ fontSize: 12, color: "var(--cor-destaque)", margin: "0 0 8px" }}>💡 {mensagemSugestao}</p>
             )}
-            {/* Baixa via blob (nao <a href> direto) porque a rota exige o
-                header Authorization. O download em si (nao target="_blank")
-                continua evitando que o navegador tente renderizar o PDF no
-                visualizador nativo dele - isso ja causou tela preta com
-                PyMuPDF em producao (ver 8fad30f). Forcando o download, o
-                usuario abre com o app de PDF padrao do sistema, que
-                imprime o arquivo de verdade. */}
-            <button type="button" onClick={() => void baixarPdfGerado()} style={{ fontSize: 13 }}>
-              Baixar PDF (para imprimir)
-            </button>
-            {desenho?.impresso ? (
-              <span style={{ fontSize: 13, color: "#15803d" }}>✓ Impresso</span>
-            ) : (
-              <button type="button" onClick={() => void concluirImpressaoIndividual()} disabled={concluindoImpressao} style={{ fontSize: 13 }}>
-                {concluindoImpressao ? "Concluindo…" : "Concluir impressão"}
+
+            <label style={{ fontSize: 12, display: "block", marginBottom: 4 }}>Alinhamento do conteúdo</label>
+            <div className="grade-ferramentas" style={{ gridTemplateColumns: "1fr 1fr 1fr" }}>
+              <BotaoFerramenta icone="alinhar-esquerda" rotulo="Esq." ativo={alinhamento === "esquerda"} onClick={() => setAlinhamento("esquerda")} />
+              <BotaoFerramenta icone="alinhar-centro" rotulo="Centro" ativo={alinhamento === "centro"} onClick={() => setAlinhamento("centro")} />
+              <BotaoFerramenta icone="alinhar-direita" rotulo="Dir." ativo={alinhamento === "direita"} onClick={() => setAlinhamento("direita")} />
+            </div>
+
+            <label style={{ fontSize: 12, display: "block", margin: "10px 0 4px" }}>Fundo da caixa</label>
+            <div className="grade-ferramentas">
+              <button type="button" className={`botao-ferramenta largo${!fundoBranco ? " ativo" : ""}`} onClick={() => setFundoBranco(false)}>Transparente</button>
+              <button type="button" className={`botao-ferramenta largo${fundoBranco ? " ativo" : ""}`} onClick={() => setFundoBranco(true)}>Branco</button>
+            </div>
+
+            <label style={{ fontSize: 12, display: "block", margin: "10px 0 4px" }}>
+              Legenda "Impresso em": {ROTULO_POSICAO_RODAPE[posicaoRodape]}
+            </label>
+            <div className="grade-ferramentas">
+              <button
+                type="button"
+                className={`botao-ferramenta largo${modoFerramenta === "posicionar-rodape" ? " ativo" : ""}`}
+                onClick={() => setModoFerramenta("posicionar-rodape")}
+              >
+                Posicionar
               </button>
+              <button type="button" className="botao-ferramenta largo" onClick={() => setPosicaoRodape("automatico")}>
+                Automático
+              </button>
+            </div>
+            {modoFerramenta === "posicionar-rodape" && (
+              <p style={{ fontSize: 12, color: "var(--cor-texto-fraco)", margin: "6px 0 0" }}>
+                Passe o mouse nas bordas da caixa (no desenho) e clique.
+              </p>
             )}
-            {mensagemConcluirImpressao && <span style={{ fontSize: 13 }}>{mensagemConcluirImpressao}</span>}
+
+            <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+              <button type="button" className="botao-acao primario" onClick={() => void salvarPosicao()} disabled={salvando}>
+                <Icone nome="salvar" tamanho={16} /> {salvando ? "Salvando…" : "Salvar posição"}
+              </button>
+              <button type="button" className="botao-acao" onClick={cancelarEdicao} disabled={salvando}>
+                Cancelar
+              </button>
+            </div>
+            {mensagemSalvar && <p style={{ fontSize: 12, margin: "8px 0 0" }}>{mensagemSalvar}</p>}
           </div>
         )}
-      </div>
 
-      <div ref={containerRef} style={{ position: "relative", display: "inline-block" }}>
-        <canvas ref={canvasRef} className="pagina-impressao" style={{ border: "1px solid #e2e4e8", maxWidth: "100%" }} />
+        {((mostrarFerramentasAnotacao && marcacoes.length > 0) || layoutSalvo || temPdfGerado) && (
+          <div className="grupo-ferramentas">
+            <h3>Gravar / imprimir</h3>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {layoutSalvo && (
+                <BotaoAcao icone="carimbo" primario onClick={() => void gravarCarimbo()} disabled={gravando}>
+                  {gravando ? "Gravando…" : "Gravar carimbo"}
+                </BotaoAcao>
+              )}
+              {mostrarFerramentasAnotacao && marcacoes.length > 0 && (
+                <BotaoAcao icone="check" onClick={() => void gravarMarcacoesNoPdf()} disabled={gravandoMarcacoes}>
+                  {gravandoMarcacoes ? "Gravando…" : "Gravar marcações"}
+                </BotaoAcao>
+              )}
+              {temPdfGerado && (
+                <>
+                  <BotaoAcao icone="olho" onClick={() => setVerGerado((atual) => !atual)}>
+                    {verGerado ? "Ver original" : "Ver PDF gerado"}
+                  </BotaoAcao>
+                  {verGerado && (
+                    <BotaoAcao icone="imprimir" onClick={() => window.print()}>
+                      Imprimir
+                    </BotaoAcao>
+                  )}
+                  <BotaoAcao icone="baixar" onClick={() => void baixarPdfGerado()}>
+                    Baixar PDF (para imprimir)
+                  </BotaoAcao>
+                  {desenho?.impresso ? (
+                    <p style={{ fontSize: 13, color: "#15803d", margin: "2px 0 0" }}>✓ Impresso</p>
+                  ) : (
+                    <BotaoAcao icone="check" onClick={() => void concluirImpressaoIndividual()} disabled={concluindoImpressao}>
+                      {concluindoImpressao ? "Concluindo…" : "Concluir impressão"}
+                    </BotaoAcao>
+                  )}
+                </>
+              )}
+            </div>
+            {mensagemGravar && <p style={{ fontSize: 12, margin: "8px 0 0" }}>{mensagemGravar}</p>}
+            {mensagemGravarMarcacoes && <p style={{ fontSize: 12, margin: "6px 0 0" }}>{mensagemGravarMarcacoes}</p>}
+            {mensagemConcluirImpressao && <p style={{ fontSize: 12, margin: "6px 0 0" }}>{mensagemConcluirImpressao}</p>}
+          </div>
+        )}
+      </aside>
+
+      <div className="viewer-area">
+        {numPaginas > 1 && (
+          <div className="sem-impressao" style={{ display: "flex", gap: 12, alignItems: "center", fontSize: 14 }}>
+            <button type="button" disabled={paginaAtual <= 1} onClick={() => setPaginaAtual((a) => a - 1)}>
+              ‹ Anterior
+            </button>
+            <span>Página {paginaAtual} de {numPaginas}</span>
+            <button type="button" disabled={paginaAtual >= numPaginas} onClick={() => setPaginaAtual((a) => a + 1)}>
+              Próxima ›
+            </button>
+          </div>
+        )}
+
+        {/* O PDF cabe inteiro na tela (sem rolar): ocupa a maior area
+            possivel limitado pela altura da janela. Desenhos em paisagem
+            preenchem a largura; os em retrato ficam altos e sobra espaco
+            nas laterais - e pra esses que serve o "Girar" (Etapa 2). O
+            painel de ferramentas fica fixo (sticky) ao lado. */}
+        <div ref={containerRef} style={{ position: "relative", display: "inline-block", maxWidth: "100%", lineHeight: 0 }}>
+        <canvas
+          ref={canvasRef}
+          className="pagina-impressao"
+          style={{ border: "1px solid var(--cor-borda)", display: "block", maxWidth: "100%", maxHeight: "calc(100vh - 120px)" }}
+        />
         {mostrarCaixa && (
           <div style={{ position: "absolute", inset: 0, pointerEvents: modoFerramenta === "mover" ? "auto" : "none" }}>
             <EditableBox
@@ -1025,6 +1023,7 @@ export function ViewerPage() {
             </div>
           </>
         )}
+        </div>
       </div>
     </div>
   );
