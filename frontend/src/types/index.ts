@@ -84,6 +84,9 @@ export interface Layout {
   altura: number;
   /** Graus, sentido horario, em torno do centro da caixa. */
   rotacao: number;
+  /** Rotacao do DESENHO inteiro (0/90/180/270, horario) - "Girar" estilo
+   * Editor de Fotos do Windows. Aplicada antes de tudo. */
+  rotacao_desenho: 0 | 90 | 180 | 270;
   /** Alinhamento horizontal do conteudo do carimbo dentro da caixa. */
   alinhamento: Alinhamento;
   /** Se true, pinta o interior da caixa de branco solido (cobre o
@@ -104,6 +107,7 @@ export interface SugestaoPosicao {
   largura: number;
   altura: number;
   rotacao: number;
+  rotacao_desenho: 0 | 90 | 180 | 270;
   alinhamento: Alinhamento;
   fundo_branco: boolean;
   posicao_rodape: PosicaoRodape;

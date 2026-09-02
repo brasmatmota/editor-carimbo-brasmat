@@ -10,6 +10,7 @@ import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/Marcacoes
 import { type ModoRecorte, RecortesLayer } from "@/components/common/RecortesLayer";
 import { RodapePosicaoPicker } from "@/components/common/RodapePosicaoPicker";
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
+import { girarCaixa, girarPonto, girarRecorte } from "@/utils/rotacao";
 import {
   calcularLayoutCarimbo,
   camposDoDesenho,
@@ -79,6 +80,11 @@ export function ViewerPage() {
 
   const [layoutSalvo, setLayoutSalvo] = useState<Layout | null>(null);
   const [caixa, setCaixa] = useState<CaixaRelativa>(CAIXA_PADRAO);
+  // Rotacao do DESENHO inteiro (0/90/180/270, horario) - "Girar" estilo
+  // Editor de Fotos do Windows. Aplicada na view (PDF.js `rotation`) e,
+  // na gravacao, antes de tudo (ver backend). Persistida junto no Layout.
+  const [rotacaoDesenho, setRotacaoDesenho] = useState<0 | 90 | 180 | 270>(0);
+  const [mensagemGirar, setMensagemGirar] = useState<string | null>(null);
   // Alinhamento do CONTEUDO do carimbo dentro da caixa (esquerda/centro/
   // direita, igual Word) - separado de `caixa` de proposito: EditableBox
   // e um primitivo generico de geometria (posicao/tamanho/rotacao), nao
@@ -183,6 +189,8 @@ export function ViewerPage() {
     setMensagemMarcacao(null);
     setMensagemRecorte(null);
     setCaixa(CAIXA_PADRAO);
+    setRotacaoDesenho(0);
+    setMensagemGirar(null);
     setAlinhamento(ALINHAMENTO_PADRAO);
     setFundoBranco(false);
     setPosicaoRodape(POSICAO_RODAPE_PADRAO);
@@ -229,6 +237,7 @@ export function ViewerPage() {
             altura: layout.altura,
             rotacao: layout.rotacao,
           });
+          setRotacaoDesenho(layout.rotacao_desenho ?? 0);
           setAlinhamento(layout.alinhamento);
           setFundoBranco(layout.fundo_branco);
           setPosicaoRodape(layout.posicao_rodape);
@@ -251,6 +260,7 @@ export function ViewerPage() {
               rotacao: sugestao.rotacao,
             };
             setCaixa(caixaSugerida);
+            setRotacaoDesenho(sugestao.rotacao_desenho ?? 0);
             setAlinhamento(sugestao.alinhamento);
             setFundoBranco(sugestao.fundo_branco);
             setPosicaoRodape(sugestao.posicao_rodape);
@@ -331,7 +341,11 @@ export function ViewerPage() {
       const pagina = await documento.getPage(paginaAtual);
       if (cancelado) return;
 
-      const viewport = pagina.getViewport({ scale: ESCALA_RENDER });
+      // `rotation` gira a pagina na exibicao (0/90/180/270, horario) -
+      // some com o /Rotate que o PDF ja tenha. viewport.width/height ja
+      // vem trocado; todos os overlays sao em % do container, entao
+      // acompanham sozinhos.
+      const viewport = pagina.getViewport({ scale: ESCALA_RENDER, rotation: rotacaoDesenho });
       const contexto = canvas.getContext("2d");
       if (!contexto) return;
 
@@ -353,7 +367,7 @@ export function ViewerPage() {
     return () => {
       cancelado = true;
     };
-  }, [paginaAtual, numPaginas]);
+  }, [paginaAtual, numPaginas, rotacaoDesenho]);
 
   const paginaDoCarimbo = layoutSalvo?.pagina ?? paginaAtual;
   const mostrarCaixa = !verGerado && numPaginas > 0 && paginaAtual === paginaDoCarimbo;
@@ -410,17 +424,23 @@ export function ViewerPage() {
     [marcacoes, pxPorPonto]
   );
 
+  // Corpo do PUT /layout - montado num lugar so (salvar, gravar e girar
+  // usam o mesmo). `caixaOverride`/`rotacaoOverride` deixam o "girar"
+  // persistir os valores JA transformados sem esperar o setState.
+  const corpoLayout = (caixaOverride?: CaixaRelativa, rotacaoOverride?: 0 | 90 | 180 | 270) => ({
+    pagina: paginaAtual,
+    ...(caixaOverride ?? caixa),
+    rotacao_desenho: rotacaoOverride ?? rotacaoDesenho,
+    alinhamento,
+    fundo_branco: fundoBranco,
+    posicao_rodape: posicaoRodape,
+  });
+
   async function salvarPosicao() {
     setSalvando(true);
     setMensagemSalvar(null);
     try {
-      const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, {
-        pagina: paginaAtual,
-        ...caixa,
-        alinhamento,
-        fundo_branco: fundoBranco,
-        posicao_rodape: posicaoRodape,
-      });
+      const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, corpoLayout());
       setLayoutSalvo(layout);
       setMensagemSugestao(null);
       setMensagemSalvar("Posição salva.");
@@ -452,7 +472,61 @@ export function ViewerPage() {
       setFundoBranco(false);
       setPosicaoRodape(POSICAO_RODAPE_PADRAO);
     }
+    setRotacaoDesenho(layoutSalvo?.rotacao_desenho ?? 0);
     setMensagemSalvar(null);
+  }
+
+  // "Girar" (estilo Editor de Fotos do Windows): gira o desenho `delta`
+  // graus e transforma o que ja estava posicionado (caixa do carimbo,
+  // marcacoes, recortes) pra continuar grudado no mesmo ponto do
+  // desenho. Persiste na hora - girar e uma edicao de verdade.
+  async function girarDesenho(delta: 90 | -90) {
+    const nova = (((rotacaoDesenho + delta) % 360) + 360) % 360 as 0 | 90 | 180 | 270;
+    const caixaGirada = girarCaixa(caixa, delta);
+    const marcacoesGiradas = marcacoes.map((m) => ({ ...m, pontos: m.pontos.map((p) => girarPonto(p, delta)) }));
+    const recortesGirados = recortes.map((r) => girarRecorte(r, delta));
+
+    setRotacaoDesenho(nova);
+    setCaixa(caixaGirada);
+    setMarcacoes(marcacoesGiradas);
+    setRecortes(recortesGirados);
+    setMarcacaoSelecionadaId(null);
+    setRecorteSelecionadoId(null);
+    setMensagemGirar(null);
+
+    try {
+      const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, corpoLayout(caixaGirada, nova));
+      setLayoutSalvo(layout);
+      setMensagemSugestao(null);
+      await Promise.all([
+        ...marcacoesGiradas
+          .filter((m) => m.id > 0)
+          .map((m) =>
+            apiPut(`/desenhos/${id}/marcacoes/${m.id}`, {
+              pagina: m.pagina,
+              tipo: m.tipo,
+              pontos: m.pontos,
+              espessura: m.espessura,
+            }),
+          ),
+        ...recortesGirados
+          .filter((r) => r.id > 0)
+          .map((r) =>
+            apiPut(`/desenhos/${id}/recortes/${r.id}`, {
+              pagina: r.pagina,
+              origem_x: r.origem_x,
+              origem_y: r.origem_y,
+              origem_largura: r.origem_largura,
+              origem_altura: r.origem_altura,
+              destino_x: r.destino_x,
+              destino_y: r.destino_y,
+              apagar_origem: r.apagar_origem,
+            }),
+          ),
+      ]);
+    } catch (erro) {
+      setMensagemGirar(erro instanceof ApiError ? erro.message : "Falha ao salvar a rotação.");
+    }
   }
 
   function criarMarcacao(nova: Omit<Marcacao, "id" | "desenho_id">) {
@@ -635,13 +709,7 @@ export function ViewerPage() {
       // caixa e gravar direto (sem clicar em "Salvar posição" primeiro)
       // desenhava o carimbo no ultimo layout salvo, nao no que estava
       // sendo mostrado na tela.
-      const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, {
-        pagina: paginaAtual,
-        ...caixa,
-        alinhamento,
-        fundo_branco: fundoBranco,
-        posicao_rodape: posicaoRodape,
-      });
+      const layout = await apiPut<Layout>(`/desenhos/${id}/layout`, corpoLayout());
       setLayoutSalvo(layout);
       setMensagemSugestao(null);
 
@@ -759,6 +827,22 @@ export function ViewerPage() {
 
             {mensagemMarcacao && <p style={{ fontSize: 12, color: "var(--cor-alerta)", margin: "8px 0 0" }}>{mensagemMarcacao}</p>}
             {mensagemRecorte && <p style={{ fontSize: 12, color: "var(--cor-alerta)", margin: "8px 0 0" }}>{mensagemRecorte}</p>}
+          </div>
+        )}
+
+        {mostrarFerramentasAnotacao && (
+          <div className="grupo-ferramentas">
+            <h3>Girar desenho</h3>
+            <div className="grade-ferramentas">
+              <BotaoFerramenta icone="girar-esquerda" rotulo="90° ↺" onClick={() => void girarDesenho(-90)} />
+              <BotaoFerramenta icone="girar-direita" rotulo="90° ↻" onClick={() => void girarDesenho(90)} />
+            </div>
+            <p style={{ fontSize: 12, color: "var(--cor-texto-fraco)", margin: "8px 0 0" }}>
+              {rotacaoDesenho === 0
+                ? "Retrato ↔ paisagem, como no Editor de Fotos do Windows."
+                : `Girado ${rotacaoDesenho}° — carimbo e marcações acompanham.`}
+            </p>
+            {mensagemGirar && <p style={{ fontSize: 12, color: "var(--cor-alerta)", margin: "6px 0 0" }}>{mensagemGirar}</p>}
           </div>
         )}
 

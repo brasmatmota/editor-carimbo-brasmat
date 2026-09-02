@@ -33,6 +33,7 @@ from app.services.pdf.pdf_writer import (
     MarcacaoDesenho,
     RecorteDesenho,
     aplicar_recortes,
+    girar_paginas,
     gravar_carimbo,
     gravar_marcacoes,
 )
@@ -282,6 +283,7 @@ def salvar_layout(
     layout.largura = entrada.largura
     layout.altura = entrada.altura
     layout.rotacao = entrada.rotacao
+    layout.rotacao_desenho = entrada.rotacao_desenho
     layout.alinhamento = entrada.alinhamento
     layout.fundo_branco = entrada.fundo_branco
     layout.posicao_rodape = entrada.posicao_rodape
@@ -331,6 +333,7 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
             largura=layout_parecido.largura,
             altura=layout_parecido.altura,
             rotacao=layout_parecido.rotacao,
+            rotacao_desenho=layout_parecido.rotacao_desenho,
             alinhamento=layout_parecido.alinhamento,
             fundo_branco=layout_parecido.fundo_branco,
             posicao_rodape=layout_parecido.posicao_rodape,
@@ -531,6 +534,12 @@ def regravar_saida(db: Session, desenho: Desenho, layout: Layout | None) -> None
     except StorageApiError as erro:
         raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
 
+    # Rotacao do desenho: vem do Layout (independe de o carimbo ja ter
+    # sido confirmado - `layout` param pode ser None numa gravacao so de
+    # marcacoes). Aplicada ANTES de tudo, igual a view do frontend.
+    linha_layout = db.query(Layout).filter(Layout.desenho_id == desenho.id).first()
+    conteudo = girar_paginas(conteudo, linha_layout.rotacao_desenho if linha_layout else 0)
+
     conteudo = aplicar_recortes(conteudo, _recortes_do_desenho(db, desenho.id))
     if layout is not None:
         conteudo = gravar_carimbo(
@@ -569,10 +578,11 @@ def previsualizar_carimbo(
     except StorageApiError as erro:
         raise HTTPException(404, "Arquivo PDF original nao existe mais no storage.") from erro
 
-    # Recortes ja confirmados entram na previa tambem - o usuario posiciona
-    # o carimbo olhando pro desenho como ele vai ficar de verdade (com o
-    # espaco que o recorte abriu), nao pro desenho original intacto.
-    conteudo_com_recortes = aplicar_recortes(conteudo_entrada, _recortes_do_desenho(db, desenho_id))
+    # Mesma ordem da gravacao de verdade: girar o desenho -> recortes ->
+    # carimbo (recortes ja confirmados entram na previa tambem, pro
+    # usuario ver o espaco que o recorte abriu).
+    conteudo_girado = girar_paginas(conteudo_entrada, entrada.rotacao_desenho)
+    conteudo_com_recortes = aplicar_recortes(conteudo_girado, _recortes_do_desenho(db, desenho_id))
     conteudo_previa = gravar_carimbo(
         conteudo_com_recortes, template_padrao(), _valores_do_desenho(desenho), _posicao_do_layout(entrada)
     )

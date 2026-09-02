@@ -136,6 +136,29 @@ _MAX_TENTATIVAS_ENCAIXE = 60
 _ZOOM_RECORTE = fitz.Matrix(3, 3)
 
 
+def girar_paginas(conteudo_pdf_entrada: bytes, graus: int) -> bytes:
+    """Gira TODAS as paginas `graus` (0/90/180/270, horario) - transformacao
+    base do desenho, aplicada ANTES de recortes/carimbo/marcacoes.
+
+    Some `graus` ao `/Rotate` que a pagina ja tiver (`set_rotation` da
+    PyMuPDF define o valor absoluto, entao passamos `rotation atual +
+    graus`). Depois disso, `page.rect` e `page.derotation_matrix` ja
+    refletem a orientacao nova - o resto do modulo (que desenha via
+    `* derotation_matrix`) funciona sem mudanca, igual acontece com um PDF
+    que ja vem com `/Rotate != 0`. `graus == 0` devolve os bytes intactos.
+    """
+    if graus % 360 == 0:
+        return conteudo_pdf_entrada
+
+    documento = fitz.open(stream=conteudo_pdf_entrada, filetype="pdf")
+    try:
+        for pagina in documento:
+            pagina.set_rotation((pagina.rotation + graus) % 360)
+        return documento.tobytes()
+    finally:
+        documento.close()
+
+
 def aplicar_recortes(conteudo_pdf_entrada: bytes, recortes: list[RecorteDesenho]) -> bytes:
     """Para cada recorte: tira um "print" (imagem raster) da area de
     origem e cola no destino - roda ANTES do carimbo/marcacoes serem

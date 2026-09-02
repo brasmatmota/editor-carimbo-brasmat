@@ -2,7 +2,12 @@
 import fitz
 import pytest
 
-from app.services.pdf.pdf_writer import RecorteDesenho, aplicar_recortes, gravar_carimbo
+from app.services.pdf.pdf_writer import (
+    RecorteDesenho,
+    aplicar_recortes,
+    girar_paginas,
+    gravar_carimbo,
+)
 from app.stamp.schema import template_padrao
 
 _LARGURA_PADRAO = 800
@@ -99,6 +104,44 @@ def test_recortar_apaga_a_origem_depois_de_colar_no_destino() -> None:
 
     assert not _e_escuro(saida, 0.2, 0.2)  # origem virou branco
     assert _e_escuro(saida, 0.7, 0.7)  # destino recebeu a copia
+
+
+def test_girar_paginas_zero_devolve_bytes_intactos() -> None:
+    entrada = _pdf_simples_bytes()
+
+    assert girar_paginas(entrada, 0) == entrada
+    assert girar_paginas(entrada, 360) == entrada
+
+
+def test_girar_paginas_90_troca_orientacao_e_soma_ao_rotate_existente() -> None:
+    entrada = _pdf_simples_bytes(largura=800, altura=600)  # paisagem
+
+    saida = girar_paginas(entrada, 90)
+
+    documento = fitz.open(stream=saida, filetype="pdf")
+    try:
+        pagina = documento[0]
+        assert pagina.rotation == 90
+        # page.rect ja reflete a rotacao: agora e retrato
+        assert pagina.rect.width < pagina.rect.height
+    finally:
+        documento.close()
+
+    # 90 + 270 = 360 = volta ao normal
+    assert fitz.open(stream=girar_paginas(saida, 270), filetype="pdf")[0].rotation == 0
+
+
+def test_carimbo_sobre_pagina_girada_aparece_no_texto(posicao_padrao: dict) -> None:
+    """Depois de girar_paginas, gravar_carimbo continua funcionando (o
+    codigo ja lida com page.rotation != 0 via derotation_matrix)."""
+    entrada = girar_paginas(_pdf_simples_bytes(), 90)
+
+    saida = gravar_carimbo(entrada, template_padrao(), {"codigo": "FE0G36455"}, posicao_padrao)
+
+    documento = fitz.open(stream=saida, filetype="pdf")
+    texto = documento[0].get_text()
+    documento.close()
+    assert "FE0G36455" in texto
 
 
 def test_grava_carimbo_retorna_pdf_novo_sem_alterar_bytes_de_entrada(posicao_padrao: dict) -> None:

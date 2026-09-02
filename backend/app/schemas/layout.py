@@ -13,6 +13,10 @@ class LayoutEntrada(BaseModel):
     largura: float = Field(..., gt=0.0, le=1.0)
     altura: float = Field(..., gt=0.0, le=1.0)
     rotacao: float = 0.0
+    # Rotacao do DESENHO inteiro (0/90/180/270, horario) - "Girar" estilo
+    # Editor de Fotos do Windows. Aplicada antes de tudo, na view e na
+    # gravacao. Ver models/layout.py.
+    rotacao_desenho: Literal[0, 90, 180, 270] = 0
     alinhamento: Literal["esquerda", "centro", "direita"] = "esquerda"
     fundo_branco: bool = False
     # Posicao da legenda "Impresso em": "automatico" (padrao, decide

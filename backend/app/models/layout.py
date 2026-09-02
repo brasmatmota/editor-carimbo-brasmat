@@ -8,7 +8,7 @@ de versoes; salvar de novo substitui o anterior).
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -50,6 +50,13 @@ class Layout(Base):
     # couber senao por fora - as demais posicoes sao fixas, escolhidas
     # pelo usuario navegando com "Anterior"/"Proximo" no ViewerPage.
     posicao_rodape: Mapped[str] = mapped_column(String, default="automatico")
+    # Rotacao do DESENHO inteiro (nao do carimbo) - 0/90/180/270, sentido
+    # horario, igual "Girar" do Editor de Fotos do Windows. Aplicada como
+    # transformacao base (view no frontend + `page.set_rotation` na
+    # gravacao, ANTES de recortes/carimbo/marcacoes), pra corrigir
+    # desenhos que vem em retrato com o conteudo deitado (ou vice-versa).
+    # 0 (padrao) preserva os carimbos ja gravados.
+    rotacao_desenho: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     atualizado_em: Mapped[datetime] = mapped_column(
         DateTime,
         default=lambda: datetime.now(timezone.utc),
