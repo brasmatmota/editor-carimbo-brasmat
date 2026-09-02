@@ -22,7 +22,8 @@ export type NomeIcone =
   | "baixar"
   | "olho"
   | "lixeira"
-  | "check";
+  | "check"
+  | "proximo";
 
 /**
  * Ícones de linha (estilo Feather), monocromáticos, herdam a cor do
@@ -170,6 +171,12 @@ export function Icone({ nome, tamanho = 18 }: Props) {
       return (
         <svg {...comum}>
           <path d="M20 6 9 17l-5-5" />
+        </svg>
+      );
+    case "proximo":
+      return (
+        <svg {...comum}>
+          <path d="M5 12h14M13 6l6 6-6 6" />
         </svg>
       );
   }

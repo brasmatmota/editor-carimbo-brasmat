@@ -2,7 +2,7 @@ import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { BotaoAcao, BotaoFerramenta } from "@/components/common/BotaoFerramenta";
 import { Icone } from "@/components/common/Icone";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
@@ -68,12 +68,17 @@ const ALINHAMENTO_TEXTO_CSS: Record<Alinhamento, "left" | "center" | "right"> = 
  */
 export function ViewerPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const documentoRef = useRef<PDFDocumentProxy | null>(null);
   const tarefaRenderRef = useRef<{ promise: Promise<void>; cancel: () => void } | null>(null);
 
   const [desenho, setDesenho] = useState<Desenho | null>(null);
+  // Fila inteira (mesma resposta de GET /desenhos usada pro cabecalho) -
+  // guardada pra "Próximo desenho pendente" pular direto sem passar pela
+  // lista.
+  const [filaDesenhos, setFilaDesenhos] = useState<Desenho[]>([]);
   const [numPaginas, setNumPaginas] = useState(0);
   const [paginaAtual, setPaginaAtual] = useState(1);
   const [erro, setErro] = useState<string | null>(null);
@@ -199,6 +204,7 @@ export function ViewerPage() {
 
     apiGet<Desenho[]>("/desenhos")
       .then((lista) => {
+        setFilaDesenhos(lista);
         const encontrado = lista.find((item) => String(item.id) === id) ?? null;
         setDesenho(encontrado);
         // Se ja foi carimbado e/ou tem marcacoes gravadas, mostra direto o
@@ -377,6 +383,21 @@ export function ViewerPage() {
   // Existe um PDF gerado pra ver/baixar se o carimbo e/ou as marcacoes ja
   // foram gravados pelo menos uma vez - independentes um do outro.
   const temPdfGerado = Boolean(desenho?.carimbado || desenho?.marcacoes_gravadas);
+
+  // Proximo desenho da fila que ainda precisa de carimbo (tem PDF e nao
+  // foi carimbado) - buscado A PARTIR da posicao do atual, ordem da lista
+  // (que o backend devolve por codigo_interno); se nao houver nenhum
+  // depois, pega o primeiro pendente antes. `desenho` recem-carimbado ja
+  // esta com carimbado=true no estado local, entao ele mesmo sai da conta.
+  const proximoPendente = useMemo(() => {
+    const idAtual = Number(id);
+    const pendente = (d: Desenho) => d.id !== idAtual && d.encontrado && !d.carimbado;
+    const restantes = filaDesenhos.filter(pendente);
+    if (restantes.length === 0) return null;
+    const indiceAtual = filaDesenhos.findIndex((d) => d.id === idAtual);
+    const alvo = filaDesenhos.slice(indiceAtual + 1).find(pendente) ?? restantes[0];
+    return { alvo, quantidade: restantes.length };
+  }, [filaDesenhos, id]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -939,6 +960,27 @@ export function ViewerPage() {
             {mensagemGravar && <p style={{ fontSize: 12, margin: "8px 0 0" }}>{mensagemGravar}</p>}
             {mensagemGravarMarcacoes && <p style={{ fontSize: 12, margin: "6px 0 0" }}>{mensagemGravarMarcacoes}</p>}
             {mensagemConcluirImpressao && <p style={{ fontSize: 12, margin: "6px 0 0" }}>{mensagemConcluirImpressao}</p>}
+
+            {desenho?.carimbado && proximoPendente && (
+              <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--cor-borda)" }}>
+                <BotaoAcao
+                  icone="proximo"
+                  primario
+                  onClick={() => navigate(`/desenhos/${proximoPendente.alvo.id}`)}
+                >
+                  Próximo desenho ({proximoPendente.quantidade} pendente{proximoPendente.quantidade > 1 ? "s" : ""})
+                </BotaoAcao>
+                <p style={{ fontSize: 12, color: "var(--cor-texto-fraco)", margin: "6px 0 0" }}>
+                  {proximoPendente.alvo.codigo_interno}
+                  {proximoPendente.alvo.cliente ? ` · ${proximoPendente.alvo.cliente}` : ""}
+                </p>
+              </div>
+            )}
+            {desenho?.carimbado && !proximoPendente && (
+              <p style={{ fontSize: 12, color: "#15803d", marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--cor-borda)" }}>
+                ✓ Nenhum desenho pendente na fila.
+              </p>
+            )}
           </div>
         )}
       </aside>
