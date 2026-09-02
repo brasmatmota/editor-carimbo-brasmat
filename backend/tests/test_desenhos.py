@@ -69,6 +69,78 @@ def test_reprocessar_adiciona_sem_remover_pedidos_anteriores() -> None:
     assert codigos == {"A1", "B2"}
 
 
+def _enviar(codigos: list[str], pdfs: list[str]) -> None:
+    client.post(
+        "/api/v1/uploads/excel",
+        files={"arquivo": ("p.xlsx", _planilha_bytes(codigos), "application/octet-stream")},
+    )
+    if pdfs:
+        client.post(
+            "/api/v1/uploads/drawings",
+            files=[("arquivos", (nome, b"%PDF-1.4", "application/pdf")) for nome in pdfs],
+        )
+
+
+def test_processar_so_casa_com_pdfs_desta_sessao() -> None:
+    """Um PDF que ja esta no bucket (sessao antiga) NAO deve casar sozinho
+    com um item novo da planilha - risco de imprimir desenho
+    desatualizado (Natan, 2026-09-01). A tela manda a lista dos PDFs
+    enviados agora; so esses contam."""
+    _enviar(["FE0G36455"], ["FE0G36455.pdf"])  # PDF fica no "bucket"
+
+    # planilha nova com o mesmo item, mas sem reenviar o PDF nesta sessao
+    client.post(
+        "/api/v1/uploads/excel",
+        files={"arquivo": ("nova.xlsx", _planilha_bytes(["FE0G99999"]), "application/octet-stream")},
+    )
+    # NAO reenvia o PDF; o de nome "FE0G99999.pdf" nem existe, mas
+    # "FE0G36455.pdf" continua no bucket. Passa nomes_pdfs=[] (nada agora).
+    corpo = {
+        item["codigo_interno"]: item
+        for item in client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []}).json()
+    }
+    assert corpo["FE0G99999"]["encontrado"] is False
+
+    # agora com um PDF que casa, enviado nesta sessao
+    client.post(
+        "/api/v1/uploads/drawings",
+        files=[("arquivos", ("G99999.pdf", b"%PDF-1.4", "application/pdf"))],
+    )
+    corpo = {
+        item["codigo_interno"]: item
+        for item in client.post(
+            "/api/v1/desenhos/processar", json={"nomes_pdfs": ["G99999.pdf"]}
+        ).json()
+    }
+    assert corpo["FE0G99999"]["encontrado"] is True
+    assert corpo["FE0G99999"]["nome_arquivo_pdf"] == "G99999.pdf"
+
+
+def test_reprocessar_com_lista_vazia_preserva_casamento_antigo() -> None:
+    """Item que JA foi casado numa sessao anterior nao pode ser desfeito
+    so porque o PDF nao veio nesta rodada - o filtro so barra item NOVO."""
+    _enviar(["FE0G36455"], ["FE0G36455.pdf"])
+    antes = client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": ["FE0G36455.pdf"]}).json()
+    assert antes[0]["encontrado"] is True
+
+    depois = {
+        item["codigo_interno"]: item
+        for item in client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []}).json()
+    }
+    assert depois["FE0G36455"]["encontrado"] is True
+    assert depois["FE0G36455"]["nome_arquivo_pdf"] == "FE0G36455.pdf"
+
+
+def test_processar_sem_corpo_ainda_casa_com_tudo() -> None:
+    """Compatibilidade: sem `nomes_pdfs` no corpo, o comportamento antigo
+    (casar com todos os PDFs do bucket) continua."""
+    _enviar(["FE0G36455"], ["FE0G36455.pdf"])
+
+    corpo = client.post("/api/v1/desenhos/processar").json()
+
+    assert corpo[0]["encontrado"] is True
+
+
 def test_processar_sem_excel_retorna_erro_claro() -> None:
     response = client.post("/api/v1/desenhos/processar")
 

@@ -22,7 +22,7 @@ from app.models.especificacao_bucha import EspecificacaoBucha
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
 from app.models.recorte import Recorte
-from app.schemas.desenho import DesenhoRead
+from app.schemas.desenho import DesenhoRead, ProcessarEntrada
 from app.schemas.email import EnviarEmailEntrada
 from app.schemas.layout import LayoutEntrada, LayoutRead, SugestaoPosicao
 from app.schemas.marcacao import MarcacaoEntrada, MarcacaoRead
@@ -61,8 +61,10 @@ def _nomes_pdfs_enviados() -> list[str]:
     return [caminho.rsplit("/", 1)[-1] for caminho in storage.listar(prefixo)]
 
 
-@router.post("/processar", summary="Casa o Excel mais recente com os PDFs enviados e persiste")
-def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
+@router.post("/processar", summary="Casa o Excel mais recente com os PDFs enviados nesta sessao e persiste")
+def processar_desenhos(
+    entrada: ProcessarEntrada | None = None, db: Session = Depends(get_db)
+) -> list[DesenhoRead]:
     conteudo_excel = _excel_mais_recente()
 
     try:
@@ -70,7 +72,16 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
     except PlanilhaInvalidaError as erro:
         raise HTTPException(400, str(erro)) from erro
 
-    resultados = associar(registros, _nomes_pdfs_enviados())
+    # So casa com os PDFs enviados NESTA sessao (a tela manda a lista).
+    # Sem esse filtro, um item novo da planilha pegava sozinho um PDF que
+    # ja estava no bucket de uma sessao antiga - risco de imprimir um
+    # desenho desatualizado (Natan, 2026-09-01). None = sem filtro.
+    nomes_pdfs = _nomes_pdfs_enviados()
+    if entrada is not None and entrada.nomes_pdfs is not None:
+        permitidos = set(entrada.nomes_pdfs)
+        nomes_pdfs = [nome for nome in nomes_pdfs if nome in permitidos]
+
+    resultados = associar(registros, nomes_pdfs)
 
     # Upsert por (codigo_interno, pedido) - preserva o id dos desenhos que
     # ja existiam (e portanto o Layout/marcacoes ja associados a eles).
@@ -110,8 +121,15 @@ def processar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
         # acima - mexer em nome_arquivo_pdf/encontrado aqui apagaria a
         # ficha da fila.
         if desenho.tipo != "bucha":
-            desenho.nome_arquivo_pdf = resultado.nome_pdf
-            desenho.encontrado = resultado.encontrado
+            if resultado.encontrado:
+                desenho.nome_arquivo_pdf = resultado.nome_pdf
+                desenho.encontrado = True
+            elif desenho.nome_arquivo_pdf is None:
+                desenho.encontrado = False
+            # else: ja tinha um PDF casado de antes (sessao anterior) -
+            # preserva. O filtro de PDFs desta sessao (acima) so deve
+            # impedir item NOVO de pegar PDF velho, nunca desfazer um
+            # casamento que ja foi trabalhado/carimbado.
 
     db.commit()
 

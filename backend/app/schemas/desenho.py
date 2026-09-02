@@ -1,7 +1,19 @@
 """Contratos de API para o recurso Desenho (espelha app/models/desenho.py)."""
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class ProcessarEntrada(BaseModel):
+    """Corpo (opcional) de POST /desenhos/processar.
+
+    `nomes_pdfs` restringe o matching aos PDFs enviados NESTA sessao (a
+    tela manda a lista que ela acumulou). Sem isso, um item novo da
+    planilha casava sozinho com um PDF que ja estava no bucket de uma
+    sessao antiga - risco de imprimir um desenho desatualizado (Natan,
+    2026-09-01). `None`/omitido = casa com todos (compatibilidade)."""
+
+    nomes_pdfs: list[str] | None = Field(default=None)
 
 
 class DesenhoRead(BaseModel):

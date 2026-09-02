@@ -4,7 +4,7 @@ import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
 import { HistoricoDesenhos } from "@/components/desenhos/HistoricoDesenhos";
 import { UploadCard } from "@/components/upload/UploadCard";
-import { apiGet, apiPost, apiUpload, ApiError } from "@/services/api/client";
+import { apiGet, apiPostJson, apiUpload, ApiError } from "@/services/api/client";
 import type { Desenho, RegistroExcel } from "@/types";
 
 type Estado = "ocioso" | "enviando" | "erro";
@@ -80,7 +80,12 @@ export function DesenhosPage() {
 
     setProcessando(true);
     setErroProcessamento(null);
-    apiPost<Desenho[]>("/desenhos/processar")
+    // So casa com os PDFs enviados NESTA sessao - um item novo da
+    // planilha nao pega mais um PDF que ja estava no bucket de antes
+    // (risco de imprimir desenho desatualizado). Se nenhum PDF foi
+    // enviado ainda nesta visita, manda [] e nada casa ate o usuario
+    // subir o desenho atual.
+    apiPostJson<Desenho[]>("/desenhos/processar", { nomes_pdfs: arquivosSalvos ?? [] })
       .then(setDesenhos)
       .catch((erro) => {
         setErroProcessamento(
