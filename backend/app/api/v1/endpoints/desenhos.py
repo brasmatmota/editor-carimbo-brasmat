@@ -356,8 +356,12 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
         largura=regiao.largura,
         altura=regiao.altura,
         rotacao=0.0,
+        rotacao_desenho=0,
         alinhamento="esquerda",
-        fundo_branco=False,
+        # A sugestao da visao normalmente cai numa area com linha de
+        # moldura/borda por baixo (que ela ignora de proposito) - ja vem
+        # com fundo branco pra cobri-la, como o Natan faz na mao.
+        fundo_branco=True,
         posicao_rodape="automatico",
     )
 

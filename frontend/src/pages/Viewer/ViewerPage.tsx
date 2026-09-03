@@ -279,7 +279,7 @@ export function ViewerPage() {
             setMensagemSugestao(
               sugestao.origem === "parecido"
                 ? "Posição sugerida com base num desenho igual já ajustado."
-                : "Posição sugerida automaticamente (maior área livre do desenho)."
+                : "Posição sugerida automaticamente (cabe numa dobra da folha; ajuste se precisar)."
             );
           })
           .catch(() => {
