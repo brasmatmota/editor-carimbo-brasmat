@@ -16,6 +16,8 @@ dist/
 # Config local (não compartilhar entre máquinas/usuários)
 .claude/settings.local.json
 backend/.env
+backend/.env.*
+!backend/.env.example
 
 # Runtime (conteúdo gerado em tempo de execução, não faz parte do código)
 uploads/*
