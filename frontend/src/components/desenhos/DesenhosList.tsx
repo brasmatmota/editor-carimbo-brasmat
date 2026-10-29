@@ -27,8 +27,8 @@ function BadgeBucha() {
         fontSize: 10,
         fontWeight: 700,
         letterSpacing: 0.4,
-        background: "#e0e7ff",
-        color: "#3730a3",
+        background: "var(--cor-destaque-fraco)",
+        color: "var(--cor-destaque)",
       }}
     >
       BUCHA
@@ -38,7 +38,7 @@ function BadgeBucha() {
 
 function BadgeCorImpressao({ cor }: { cor: Desenho["cor_impressao"] }) {
   if (!cor) {
-    return <span style={{ color: "#9ca3af" }}>—</span>;
+    return <span style={{ color: "var(--cor-texto-sutil)" }}>—</span>;
   }
   const estilo = CORES_IMPRESSAO[cor];
   return (
@@ -91,7 +91,7 @@ export function DesenhosList({ desenhos, onExcluido }: DesenhosListProps) {
   return (
     <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
       <thead>
-        <tr style={{ textAlign: "left", borderBottom: "1px solid #e2e4e8" }}>
+        <tr style={{ textAlign: "left", borderBottom: "1px solid var(--cor-borda)" }}>
           <th style={{ padding: "8px 4px" }}>Código</th>
           <th style={{ padding: "8px 4px" }}>Cliente</th>
           <th style={{ padding: "8px 4px" }}>Pedido</th>
@@ -102,7 +102,7 @@ export function DesenhosList({ desenhos, onExcluido }: DesenhosListProps) {
       </thead>
       <tbody>
         {desenhos.map((desenho) => (
-          <tr key={desenho.id} style={{ borderBottom: "1px solid #f1f2f4" }}>
+          <tr key={desenho.id} style={{ borderBottom: "1px solid var(--cor-borda)" }}>
             <td style={{ padding: "8px 4px" }}>
               {desenho.codigo_interno}
               {desenho.tipo === "bucha" && <BadgeBucha />}
@@ -114,9 +114,9 @@ export function DesenhosList({ desenhos, onExcluido }: DesenhosListProps) {
             </td>
             <td style={{ padding: "8px 4px" }}>
               {desenho.encontrado ? (
-                <span style={{ color: "#15803d" }}>✅ PDF encontrado</span>
+                <span style={{ color: "var(--cor-sucesso)" }}>✅ PDF encontrado</span>
               ) : (
-                <span style={{ color: "#b91c1c" }}>⚠️ PDF não encontrado</span>
+                <span style={{ color: "var(--cor-alerta)" }}>⚠️ PDF não encontrado</span>
               )}
             </td>
             <td style={{ padding: "8px 4px" }}>
@@ -137,7 +137,7 @@ export function DesenhosList({ desenhos, onExcluido }: DesenhosListProps) {
                 style={{
                   border: "none",
                   background: "none",
-                  color: "#b91c1c",
+                  color: "var(--cor-alerta)",
                   cursor: "pointer",
                   padding: 0,
                   fontSize: 14,

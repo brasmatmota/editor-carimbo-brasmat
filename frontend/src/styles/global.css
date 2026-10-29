@@ -1,26 +1,86 @@
+/* Sistema visual: tokens unicos para todas as telas. Nenhum componente
+   deve usar cor fixa (#hex) - so var(--cor-*), senao quebra o tema escuro.
+   Estilo inspirado nos apps da Apple: fundo cinza claro, superficies
+   brancas, um unico azul de destaque, cantos arredondados, sombra suave. */
 :root {
   color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", Roboto,
+    sans-serif;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased;
+  font-size: 15px;
+  line-height: 1.45;
 
-  /* Paleta compartilhada pelo shell (Sidebar/AppLayout) e pelas telas
-     novas (Dashboard). Telas mais antigas continuam com estilo inline
-     proprio de proposito - trocar tudo de uma vez seria um retrabalho
-     grande sem ganho imediato; migram aos poucos conforme forem mexidas. */
-  --cor-fundo: #f5f6f8;
+  --cor-fundo: #f5f5f7;
   --cor-superficie: #ffffff;
-  --cor-borda: #e2e4e8;
-  --cor-texto: #1a1d21;
-  --cor-texto-fraco: #6b7280;
-  --cor-destaque: #1d4ed8;
-  --cor-destaque-fraco: #eff4ff;
-  --cor-alerta: #b91c1c;
-  --cor-alerta-fraco: #fef2f2;
-  --cor-sidebar: #13223f;
-  --cor-sidebar-hover: #1d2f52;
-  --cor-sidebar-texto: #aebbd6;
-  --cor-sidebar-texto-ativo: #ffffff;
-  --raio-card: 10px;
-  --sombra-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 6px 16px rgba(15, 23, 42, 0.05);
+  --cor-superficie-2: #fbfbfd;
+  --cor-controle: #e8e8ed;
+  --cor-controle-hover: #dcdce1;
+  --cor-borda: #e3e3e8;
+  --cor-borda-forte: #c7c7cc;
+  --cor-texto: #1d1d1f;
+  --cor-texto-fraco: #6e6e73;
+  --cor-texto-sutil: #a1a1a6;
+  --cor-destaque: #0071e3;
+  --cor-destaque-hover: #0077ed;
+  --cor-destaque-fraco: #e8f1fc;
+  --cor-sobre-destaque: #ffffff;
+  --cor-alerta: #d70015;
+  --cor-alerta-fraco: #fff0f1;
+  --cor-sucesso: #248a3d;
+  --cor-sucesso-fraco: #eaf6ed;
+  --cor-aviso: #b25000;
+  --cor-aviso-fraco: #fff5e6;
+  /* Marcacoes sobre o PDF (sempre branco): nao mudam com o tema. */
+  --cor-marca-amarelo: #eab308;
+  --cor-marca-rosa: #ec4899;
+  --cor-marca-azul: #3b82f6;
+  --cor-marca-verde: #22c55e;
+
+  --cor-sidebar: rgba(251, 251, 253, 0.8);
+  --cor-sidebar-hover: rgba(0, 0, 0, 0.05);
+  --cor-sidebar-texto: #424245;
+  --cor-sidebar-texto-ativo: var(--cor-destaque);
+
+  --raio-card: 16px;
+  --raio-controle: 10px;
+  --sombra-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 28px rgba(0, 0, 0, 0.06);
+  --sombra-flutuante: 0 12px 40px rgba(0, 0, 0, 0.14);
+  --anel-foco: 0 0 0 4px rgba(0, 113, 227, 0.22);
+  --transicao: 0.18s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --cor-fundo: #000000;
+    --cor-superficie: #1c1c1e;
+    --cor-superficie-2: #232325;
+    --cor-controle: #2c2c2e;
+    --cor-controle-hover: #3a3a3c;
+    --cor-borda: #2f2f32;
+    --cor-borda-forte: #48484a;
+    --cor-texto: #f5f5f7;
+    --cor-texto-fraco: #a1a1a6;
+    --cor-texto-sutil: #6e6e73;
+    --cor-destaque: #2997ff;
+    --cor-destaque-hover: #47a6ff;
+    --cor-destaque-fraco: rgba(41, 151, 255, 0.16);
+    --cor-alerta: #ff453a;
+    --cor-alerta-fraco: rgba(255, 69, 58, 0.15);
+    --cor-sucesso: #30d158;
+    --cor-sucesso-fraco: rgba(48, 209, 88, 0.15);
+    --cor-aviso: #ffb340;
+    --cor-aviso-fraco: rgba(255, 179, 64, 0.15);
+
+    --cor-sidebar: rgba(28, 28, 30, 0.8);
+    --cor-sidebar-hover: rgba(255, 255, 255, 0.07);
+    --cor-sidebar-texto: #d1d1d6;
+
+    --sombra-card: 0 1px 2px rgba(0, 0, 0, 0.5), 0 8px 28px rgba(0, 0, 0, 0.35);
+    --sombra-flutuante: 0 12px 40px rgba(0, 0, 0, 0.6);
+    --anel-foco: 0 0 0 4px rgba(41, 151, 255, 0.3);
+  }
 }
 
 * {
@@ -34,6 +94,124 @@ body {
   color: var(--cor-texto);
 }
 
+h1,
+h2,
+h3 {
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+h1 {
+  font-size: 30px;
+  font-weight: 700;
+}
+
+h2 {
+  font-size: 21px;
+  font-weight: 650;
+}
+
+a {
+  color: var(--cor-destaque);
+}
+
+/* Controles base. :where() zera a especificidade - qualquer classe ou
+   estilo inline de componente continua mandando. */
+:where(button) {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  padding: 8px 16px;
+  border: none;
+  border-radius: var(--raio-controle);
+  background: var(--cor-controle);
+  color: var(--cor-texto);
+  cursor: pointer;
+  transition: background var(--transicao), transform var(--transicao), box-shadow var(--transicao);
+}
+
+:where(button):hover:not(:disabled) {
+  background: var(--cor-controle-hover);
+}
+
+:where(button):active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+:where(button):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:where(input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), select, textarea) {
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--cor-borda-forte);
+  border-radius: var(--raio-controle);
+  background: var(--cor-superficie);
+  color: var(--cor-texto);
+  transition: border-color var(--transicao), box-shadow var(--transicao);
+}
+
+:where(input, select, textarea):focus {
+  outline: none;
+  border-color: var(--cor-destaque);
+  box-shadow: var(--anel-foco);
+}
+
+:where(button, a):focus-visible {
+  outline: none;
+  box-shadow: var(--anel-foco);
+}
+
+:where(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--cor-destaque);
+  width: 16px;
+  height: 16px;
+}
+
+:where(label) {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--cor-texto-fraco);
+}
+
+:where(table) {
+  border-collapse: collapse;
+}
+
+:where(th) {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--cor-texto-fraco);
+  text-align: left;
+}
+
+:where(th, td) {
+  border-color: var(--cor-borda) !important;
+}
+
+/* Botao de destaque - a acao principal de cada tela (so uma por tela). */
+.botao-primario {
+  background: var(--cor-destaque);
+  color: var(--cor-sobre-destaque);
+}
+
+.botao-primario:hover:not(:disabled) {
+  background: var(--cor-destaque-hover);
+}
+
+.botao-perigo {
+  background: var(--cor-alerta-fraco);
+  color: var(--cor-alerta);
+}
+
+.botao-perigo:hover:not(:disabled) {
+  background: var(--cor-alerta);
+  color: var(--cor-sobre-destaque);
+}
+
 .card {
   background: var(--cor-superficie);
   border: 1px solid var(--cor-borda);
@@ -41,92 +219,132 @@ body {
   box-shadow: var(--sombra-card);
 }
 
+.texto-fraco {
+  color: var(--cor-texto-fraco);
+}
+
+.texto-alerta {
+  color: var(--cor-alerta);
+}
+
+.texto-sucesso {
+  color: var(--cor-sucesso);
+}
+
 /* Shell da aplicacao (AppLayout + Sidebar). Precisa ser CSS de verdade
    (nao inline) por causa do hover/estado ativo dos links. */
 .sidebar {
   background: var(--cor-sidebar);
+  backdrop-filter: saturate(180%) blur(20px);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  border-right: 1px solid var(--cor-borda);
   color: var(--cor-sidebar-texto);
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  transition: width 0.15s ease;
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  transition: width var(--transicao);
 }
 
 .sidebar-brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 18px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  color: #fff;
-  font-weight: 700;
+  padding: 18px 14px 14px;
+  color: var(--cor-texto);
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.sidebar-logo {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, var(--cor-destaque), #5e5ce6);
+  color: #fff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
 }
 
 .sidebar-toggle {
   background: none;
   border: none;
-  color: var(--cor-sidebar-texto);
+  color: var(--cor-texto-fraco);
   cursor: pointer;
-  font-size: 16px;
-  padding: 4px 8px;
-  border-radius: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  margin-left: auto;
   flex-shrink: 0;
 }
 
 .sidebar-toggle:hover {
   background: var(--cor-sidebar-hover);
-  color: #fff;
+  color: var(--cor-texto);
 }
 
 .sidebar-nav {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 12px 8px;
+  padding: 8px 10px;
 }
 
 .sidebar-link {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
   color: var(--cor-sidebar-texto);
   text-decoration: none;
   font-size: 14px;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
-  border-left: 3px solid transparent;
+  transition: background var(--transicao), color var(--transicao);
 }
 
 .sidebar-link:hover {
   background: var(--cor-sidebar-hover);
-  color: #fff;
 }
 
 .sidebar-link.ativo {
-  background: var(--cor-sidebar-hover);
+  background: var(--cor-destaque-fraco);
   color: var(--cor-sidebar-texto-ativo);
-  border-left-color: #60a5fa;
   font-weight: 600;
 }
 
 .sidebar-link .icone {
-  font-size: 16px;
   flex-shrink: 0;
-  width: 18px;
-  text-align: center;
+  display: grid;
+  place-items: center;
 }
 
-.topbar {
-  background: var(--cor-superficie);
-  border-bottom: 1px solid var(--cor-borda);
-  padding: 14px 24px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.sidebar-rodape {
+  margin-top: auto;
+  padding: 10px;
+  border-top: 1px solid var(--cor-borda);
+}
+
+.sidebar-rodape .sidebar-link {
+  width: 100%;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.sidebar-rodape .sidebar-link:hover {
+  background: var(--cor-sidebar-hover);
+  color: var(--cor-alerta);
 }
 
 /* Visualizador / editor do desenho (ViewerPage): painel de ferramentas
@@ -205,7 +423,7 @@ body {
 .botao-ferramenta.ativo {
   border-color: var(--cor-destaque);
   background: var(--cor-destaque);
-  color: #fff;
+  color: var(--cor-sobre-destaque);
 }
 
 .botao-ferramenta:disabled {
@@ -244,7 +462,7 @@ body {
 .botao-acao.primario {
   background: var(--cor-destaque);
   border-color: var(--cor-destaque);
-  color: #fff;
+  color: var(--cor-sobre-destaque);
 }
 
 .botao-acao:disabled {

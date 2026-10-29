@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Icone } from "@/components/common/Icone";
 import { apiPostJson, ApiError } from "@/services/api/client";
 import { salvarToken } from "@/services/auth/token";
 
@@ -7,6 +8,8 @@ interface LoginResposta {
   access_token: string;
   token_type: string;
 }
+
+const estiloCampo: React.CSSProperties = { width: "100%", padding: "12px 14px", fontSize: 15 };
 
 /**
  * Login unico compartilhado (sem cadastro de conta) - ver
@@ -35,36 +38,53 @@ export function LoginPage() {
   }
 
   return (
-    <div style={{ maxWidth: 320, margin: "80px auto" }}>
-      <h1 style={{ marginBottom: 24, textAlign: "center" }}>Editor Inteligente de Carimbos</h1>
-      <form onSubmit={(evento) => void entrar(evento)}>
-        <div style={{ marginBottom: 12 }}>
-          <label htmlFor="username" style={{ display: "block", marginBottom: 4 }}>
-            Usuário
-          </label>
+    <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 24 }}>
+      <form
+        className="card"
+        onSubmit={(evento) => void entrar(evento)}
+        style={{ width: "100%", maxWidth: 380, padding: "40px 32px 32px", textAlign: "center" }}
+      >
+        <span className="sidebar-logo" style={{ width: 56, height: 56, borderRadius: 14, margin: "0 auto" }}>
+          <Icone nome="carimbo" tamanho={28} />
+        </span>
+        <h1 style={{ fontSize: 26, margin: "20px 0 6px" }}>Editor de Carimbos</h1>
+        <p className="texto-fraco" style={{ margin: "0 0 28px", fontSize: 15 }}>
+          Entre para continuar
+        </p>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <input
-            id="username"
-            type="text"
+            aria-label="Usuário"
+            placeholder="Usuário"
+            autoComplete="username"
             value={username}
             onChange={(evento) => setUsername(evento.target.value)}
-            style={{ width: "100%", padding: 8 }}
+            style={estiloCampo}
             autoFocus
           />
-        </div>
-        <div style={{ marginBottom: 16 }}>
-          <label htmlFor="password" style={{ display: "block", marginBottom: 4 }}>
-            Senha
-          </label>
           <input
-            id="password"
+            aria-label="Senha"
+            placeholder="Senha"
             type="password"
+            autoComplete="current-password"
             value={password}
             onChange={(evento) => setPassword(evento.target.value)}
-            style={{ width: "100%", padding: 8 }}
+            style={estiloCampo}
           />
         </div>
-        {erro && <p style={{ color: "#b91c1c", fontSize: 13, marginBottom: 12 }}>{erro}</p>}
-        <button type="submit" disabled={enviando} style={{ width: "100%", padding: 10 }}>
+
+        {erro && (
+          <p className="texto-alerta" role="alert" style={{ fontSize: 13, margin: "14px 0 0" }}>
+            {erro}
+          </p>
+        )}
+
+        <button
+          type="submit"
+          className="botao-primario"
+          disabled={enviando || !username || !password}
+          style={{ width: "100%", padding: "12px 16px", fontSize: 15, marginTop: 20 }}
+        >
           {enviando ? "Entrando…" : "Entrar"}
         </button>
       </form>

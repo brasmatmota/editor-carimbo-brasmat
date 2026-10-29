@@ -61,7 +61,7 @@ export function CadastroManualPage() {
       </p>
 
       <h1 style={{ marginBottom: 4 }}>Cadastrar item manualmente</h1>
-      <p style={{ color: "#6b7280", marginBottom: 24 }}>
+      <p style={{ color: "var(--cor-texto-fraco)", marginBottom: 24 }}>
         Pra quando é só um item e não compensa montar uma planilha inteira - preencha os
         campos abaixo e anexe o PDF do desenho.
       </p>
@@ -173,7 +173,7 @@ export function CadastroManualPage() {
           </UploadCard>
         </div>
 
-        {erro && <p style={{ color: "#b91c1c", fontSize: 13, marginBottom: 12 }}>{erro}</p>}
+        {erro && <p style={{ color: "var(--cor-alerta)", fontSize: 13, marginBottom: 12 }}>{erro}</p>}
 
         <button type="submit" disabled={!podeEnviar}>
           {enviando ? "Cadastrando…" : "Cadastrar e abrir carimbo"}

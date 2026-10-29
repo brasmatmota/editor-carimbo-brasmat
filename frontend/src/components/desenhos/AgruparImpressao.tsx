@@ -126,7 +126,7 @@ function GrupoCor({
   return (
     <div
       style={{
-        border: "1px solid #e2e4e8",
+        border: "1px solid var(--cor-borda)",
         borderRadius: 8,
         padding: 12,
         minWidth: 220,
@@ -146,7 +146,7 @@ function GrupoCor({
       >
         {rotulo}
       </span>
-      <p style={{ fontSize: 13, color: "#6b7280", margin: "4px 0 8px" }}>
+      <p style={{ fontSize: 13, color: "var(--cor-texto-fraco)", margin: "4px 0 8px" }}>
         {quantidade} desenho(s)
       </p>
       <div style={{ display: "flex", gap: 8, fontSize: 13, marginBottom: 8 }}>
@@ -173,7 +173,7 @@ function GrupoCor({
         </button>
       </div>
       {mensagem && (
-        <p style={{ fontSize: 12, marginTop: 6, color: mensagem.erro ? "#b91c1c" : "#16a34a" }}>
+        <p style={{ fontSize: 12, marginTop: 6, color: mensagem.erro ? "var(--cor-alerta)" : "var(--cor-sucesso)" }}>
           {mensagem.texto}
         </p>
       )}

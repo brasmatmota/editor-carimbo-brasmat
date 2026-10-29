@@ -92,24 +92,26 @@ export function UploadCard({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       style={{
-        border: arrastandoSobre ? "2px dashed #111827" : "1px solid #e2e4e8",
-        borderRadius: 8,
-        padding: 20,
+        border: arrastandoSobre ? "2px dashed var(--cor-destaque)" : "1px solid var(--cor-borda)",
+        borderRadius: "var(--raio-card)",
+        padding: 24,
         flex: 1,
         minWidth: 280,
-        backgroundColor: arrastandoSobre ? "#f3f4f6" : undefined,
+        backgroundColor: arrastandoSobre ? "var(--cor-destaque-fraco)" : "var(--cor-superficie)",
+        boxShadow: "var(--sombra-card)",
         transition: "background-color 0.1s, border-color 0.1s",
       }}
     >
       <h2 style={{ fontSize: 16, marginBottom: 4 }}>{title}</h2>
-      <p style={{ fontSize: 13, color: "#6b7280", marginBottom: 12 }}>{description}</p>
+      <p style={{ fontSize: 13, color: "var(--cor-texto-fraco)", marginBottom: 12 }}>{description}</p>
       <label
         style={{
           display: "inline-block",
           padding: "8px 16px",
-          borderRadius: 6,
-          backgroundColor: disabled ? "#d1d5db" : "#111827",
-          color: "#fff",
+          borderRadius: "var(--raio-controle)",
+          fontWeight: 500,
+          backgroundColor: disabled ? "var(--cor-controle)" : "var(--cor-destaque)",
+          color: "var(--cor-sobre-destaque)",
           fontSize: 14,
           cursor: disabled ? "not-allowed" : "pointer",
         }}
@@ -124,7 +126,7 @@ export function UploadCard({
           style={{ display: "none" }}
         />
       </label>
-      <span style={{ marginLeft: 10, fontSize: 12, color: "#9ca3af" }}>ou arraste os arquivos aqui</span>
+      <span style={{ marginLeft: 10, fontSize: 12, color: "var(--cor-texto-sutil)" }}>ou arraste os arquivos aqui</span>
       <div style={{ marginTop: 16 }}>{children}</div>
     </div>
   );

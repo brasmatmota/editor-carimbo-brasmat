@@ -179,7 +179,7 @@ export function CadastroBuchasPage() {
         <Link to="/desenhos">← Voltar para a lista</Link>
       </p>
       <h1 style={{ marginBottom: 4 }}>Pedido de buchas / blanks</h1>
-      <p style={{ color: "#6b7280", marginBottom: 20 }}>
+      <p style={{ color: "var(--cor-texto-fraco)", marginBottom: 20 }}>
         Envie o PDF do pedido do cliente. O sistema lê o que consegue (medidas, nº do pedido,
         cliente, quantidade, entrega) e você completa o resto — normalmente só a OS. Ao gerar,
         a ficha de cada item já sai carimbada e vai para a fila de impressão.
@@ -197,7 +197,7 @@ export function CadastroBuchasPage() {
         </UploadCard>
       )}
 
-      {erro && <p style={{ color: "#b91c1c", fontSize: 13, marginTop: 12 }}>{erro}</p>}
+      {erro && <p style={{ color: "var(--cor-alerta)", fontSize: 13, marginTop: 12 }}>{erro}</p>}
 
       {pdfNome && (
         <div style={{ display: "flex", gap: 24, alignItems: "flex-start" }}>
@@ -205,13 +205,13 @@ export function CadastroBuchasPage() {
             <iframe
               title="Pedido do cliente"
               src={pdfUrl}
-              style={{ width: 440, height: 640, border: "1px solid #d1d5db", flexShrink: 0, position: "sticky", top: 16 }}
+              style={{ width: 440, height: 640, border: "1px solid var(--cor-borda-forte)", flexShrink: 0, position: "sticky", top: 16 }}
             />
           )}
 
           <div style={{ flex: 1, minWidth: 0 }}>
             {!temTexto && (
-              <p style={{ background: "#fef9c3", padding: 10, fontSize: 13, borderRadius: 4 }}>
+              <p style={{ background: "var(--cor-aviso-fraco)", padding: 10, fontSize: 13, borderRadius: 4 }}>
                 Este PDF não tem texto para ler automaticamente. Preencha os itens olhando a
                 pré-visualização ao lado.
               </p>
@@ -220,7 +220,7 @@ export function CadastroBuchasPage() {
             {linhas.map((linha, indice) => (
               <div
                 key={indice}
-                style={{ border: "1px solid #e5e7eb", borderRadius: 6, padding: 16, marginBottom: 16 }}
+                style={{ border: "1px solid var(--cor-borda)", borderRadius: 6, padding: 16, marginBottom: 16 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 12 }}>
                   <strong style={{ fontSize: 13 }}>Item {indice + 1}</strong>
@@ -228,7 +228,7 @@ export function CadastroBuchasPage() {
                     <button
                       type="button"
                       onClick={() => setLinhas((a) => a.filter((_, i) => i !== indice))}
-                      style={{ border: "none", background: "none", color: "#b91c1c", cursor: "pointer", fontSize: 13 }}
+                      style={{ border: "none", background: "none", color: "var(--cor-alerta)", cursor: "pointer", fontSize: 13 }}
                     >
                       remover
                     </button>
@@ -237,7 +237,7 @@ export function CadastroBuchasPage() {
 
                 {pendentes.length > 0 && (
                   <div style={{ marginBottom: 12 }}>
-                    <label style={{ display: "block", marginBottom: 4, fontSize: 12, color: "#374151" }}>
+                    <label style={{ display: "block", marginBottom: 4, fontSize: 12, color: "var(--cor-texto)" }}>
                       Já está na fila? Vincular (opcional)
                     </label>
                     <select

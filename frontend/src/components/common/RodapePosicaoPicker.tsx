@@ -73,7 +73,7 @@ export function RodapePosicaoPicker({
                   : selecionada
                     ? "rgba(29, 78, 216, 0.18)"
                     : "rgba(29, 78, 216, 0.06)",
-                border: emHover || selecionada ? "1px solid #1d4ed8" : "1px dashed rgba(29, 78, 216, 0.35)",
+                border: emHover || selecionada ? "1px solid var(--cor-destaque)" : "1px dashed rgba(29, 78, 216, 0.35)",
                 boxSizing: "border-box",
                 cursor: "pointer",
                 pointerEvents: "auto",

@@ -774,7 +774,7 @@ export function ViewerPage() {
             <p style={{ color: "var(--cor-texto-fraco)", margin: 0, fontSize: 13 }}>{desenho.cliente}</p>
           )}
           {verGerado && (
-            <p style={{ color: "#15803d", fontSize: 12, margin: "6px 0 0" }}>
+            <p style={{ color: "var(--cor-sucesso)", fontSize: 12, margin: "6px 0 0" }}>
               Mostrando o PDF gerado (carimbo e/ou marcações já gravados).
             </p>
           )}
@@ -948,7 +948,7 @@ export function ViewerPage() {
                     Baixar PDF (para imprimir)
                   </BotaoAcao>
                   {desenho?.impresso ? (
-                    <p style={{ fontSize: 13, color: "#15803d", margin: "2px 0 0" }}>✓ Impresso</p>
+                    <p style={{ fontSize: 13, color: "var(--cor-sucesso)", margin: "2px 0 0" }}>✓ Impresso</p>
                   ) : (
                     <BotaoAcao icone="check" onClick={() => void concluirImpressaoIndividual()} disabled={concluindoImpressao}>
                       {concluindoImpressao ? "Concluindo…" : "Concluir impressão"}
@@ -977,7 +977,7 @@ export function ViewerPage() {
               </div>
             )}
             {desenho?.carimbado && !proximoPendente && (
-              <p style={{ fontSize: 12, color: "#15803d", marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--cor-borda)" }}>
+              <p style={{ fontSize: 12, color: "var(--cor-sucesso)", marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--cor-borda)" }}>
                 ✓ Nenhum desenho pendente na fila.
               </p>
             )}

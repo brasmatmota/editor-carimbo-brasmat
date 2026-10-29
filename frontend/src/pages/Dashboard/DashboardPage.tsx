@@ -113,7 +113,7 @@ export function DashboardPage() {
           </div>
 
           {(dados.semPdf.length > 0 || dados.buchasSemOs.length > 0) && (
-            <div className="card" style={{ padding: 18, marginBottom: 20, borderColor: "#fecaca" }}>
+            <div className="card" style={{ padding: 18, marginBottom: 20, borderColor: "var(--cor-alerta-fraco)" }}>
               <h2 style={{ fontSize: 15, marginTop: 0, marginBottom: 12 }}>Precisa de atenção</h2>
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {dados.semPdf.map((d) => (
@@ -172,7 +172,7 @@ function Kpi({ rotulo, valor, rota, destaque }: { rotulo: string; valor: number;
         padding: 16,
         textDecoration: "none",
         color: "inherit",
-        borderColor: destaque ? "#fecaca" : undefined,
+        borderColor: destaque ? "var(--cor-alerta-fraco)" : undefined,
         background: destaque ? "var(--cor-alerta-fraco)" : undefined,
       }}
     >

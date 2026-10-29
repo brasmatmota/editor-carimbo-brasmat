@@ -21,9 +21,9 @@ export function BotaoAtivo({ ativo, onClick, children }: BotaoAtivoProps) {
       onClick={onClick}
       style={{
         fontSize: 13,
-        backgroundColor: ativo ? "#1d4ed8" : undefined,
-        color: ativo ? "#fff" : undefined,
-        borderColor: ativo ? "#1d4ed8" : undefined,
+        backgroundColor: ativo ? "var(--cor-destaque)" : undefined,
+        color: ativo ? "var(--cor-sobre-destaque)" : undefined,
+        borderColor: ativo ? "var(--cor-destaque)" : undefined,
       }}
     >
       {children}

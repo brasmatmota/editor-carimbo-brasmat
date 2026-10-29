@@ -45,7 +45,7 @@ export function linhaValida(linha: LinhaBuchaEdicao): boolean {
   );
 }
 
-const rotulo: CSSProperties = { display: "block", marginBottom: 4, fontSize: 12, color: "#374151" };
+const rotulo: CSSProperties = { display: "block", marginBottom: 4, fontSize: 12, color: "var(--cor-texto)" };
 const campo: CSSProperties = { width: "100%", padding: 7, boxSizing: "border-box" };
 
 interface Props {

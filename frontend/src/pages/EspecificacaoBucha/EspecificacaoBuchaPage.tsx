@@ -99,11 +99,11 @@ export function EspecificacaoBuchaPage() {
         <Link to="/desenhos">← Voltar para a lista</Link>
       </p>
       <h1 style={{ marginBottom: 4 }}>Editar bucha</h1>
-      <p style={{ color: "#6b7280", marginBottom: 20 }}>
+      <p style={{ color: "var(--cor-texto-fraco)", marginBottom: 20 }}>
         {dados.codigo_interno || `Desenho #${desenhoId}`} — salvar regera a ficha e o carimbo.
       </p>
 
-      {erro && <p style={{ color: "#b91c1c", fontSize: 13, marginBottom: 12 }}>{erro}</p>}
+      {erro && <p style={{ color: "var(--cor-alerta)", fontSize: 13, marginBottom: 12 }}>{erro}</p>}
 
       {linha && (
         <>

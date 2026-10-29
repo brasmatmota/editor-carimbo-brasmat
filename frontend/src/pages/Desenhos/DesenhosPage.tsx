@@ -110,7 +110,7 @@ export function DesenhosPage() {
           disabled={estadoExcel === "enviando"}
           onFilesSelected={(files) => void enviarExcel(files)}
         >
-          {erroExcel && <p style={{ color: "#b91c1c", fontSize: 13 }}>{erroExcel}</p>}
+          {erroExcel && <p style={{ color: "var(--cor-alerta)", fontSize: 13 }}>{erroExcel}</p>}
           {registros && (
             <p style={{ fontSize: 13 }}>
               ✅ {registros.length} linha(s) encontrada(s).
@@ -126,7 +126,7 @@ export function DesenhosPage() {
           disabled={estadoPdfs === "enviando"}
           onFilesSelected={(files) => void enviarPdfs(files)}
         >
-          {erroPdfs && <p style={{ color: "#b91c1c", fontSize: 13 }}>{erroPdfs}</p>}
+          {erroPdfs && <p style={{ color: "var(--cor-alerta)", fontSize: 13 }}>{erroPdfs}</p>}
           {arquivosSalvos && arquivosSalvos.length > 0 && (
             <p style={{ fontSize: 13 }}>
               ✅ {arquivosSalvos.length} arquivo(s) enviado(s): {arquivosSalvos.join(", ")}
@@ -136,9 +136,9 @@ export function DesenhosPage() {
       </div>
 
       <div style={{ marginTop: 24 }}>
-        {processando && <p style={{ fontSize: 13, color: "#6b7280" }}>Processando…</p>}
+        {processando && <p style={{ fontSize: 13, color: "var(--cor-texto-fraco)" }}>Processando…</p>}
         {erroProcessamento && (
-          <p style={{ color: "#b91c1c", fontSize: 13 }}>{erroProcessamento}</p>
+          <p style={{ color: "var(--cor-alerta)", fontSize: 13 }}>{erroProcessamento}</p>
         )}
         {desenhos && (
           <>

@@ -86,7 +86,7 @@ export function ImprimirPage() {
         canvas.style.width = "100%";
         canvas.style.maxWidth = "900px";
         canvas.style.marginBottom = "16px";
-        canvas.style.border = "1px solid #e2e4e8";
+        canvas.style.border = "1px solid var(--cor-borda)";
         canvas.width = viewport.width;
         canvas.height = viewport.height;
 
@@ -128,12 +128,12 @@ export function ImprimirPage() {
       </h1>
 
       {carregando && (
-        <p className="sem-impressao" style={{ color: "#6b7280" }}>
+        <p className="sem-impressao" style={{ color: "var(--cor-texto-fraco)" }}>
           Carregando…
         </p>
       )}
       {erro && (
-        <p className="sem-impressao" style={{ color: "#b91c1c" }}>
+        <p className="sem-impressao" style={{ color: "var(--cor-alerta)" }}>
           {erro}
         </p>
       )}
@@ -150,7 +150,7 @@ export function ImprimirPage() {
             <button type="button" onClick={() => void concluirImpressao()} disabled={concluindo}>
               {concluindo ? "Concluindo…" : "Concluir impressão"}
             </button>
-            {erroConcluir && <span style={{ fontSize: 13, color: "#b91c1c" }}>{erroConcluir}</span>}
+            {erroConcluir && <span style={{ fontSize: 13, color: "var(--cor-alerta)" }}>{erroConcluir}</span>}
           </div>
           <div ref={containerRef} />
         </>

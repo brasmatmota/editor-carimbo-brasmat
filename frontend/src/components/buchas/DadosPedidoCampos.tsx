@@ -19,7 +19,7 @@ export function dadosPedidoVazio(): DadosPedidoEdicao {
   return { codigo_interno: "", pedido: "", item: "", os: "", quantidade: "", cliente: "", entrega: "" };
 }
 
-const rotulo: CSSProperties = { display: "block", marginBottom: 4, fontSize: 12, color: "#374151" };
+const rotulo: CSSProperties = { display: "block", marginBottom: 4, fontSize: 12, color: "var(--cor-texto)" };
 const campo: CSSProperties = { width: "100%", padding: 7, boxSizing: "border-box" };
 
 interface Props {
