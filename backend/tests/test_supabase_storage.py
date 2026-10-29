@@ -14,6 +14,10 @@ from datetime import datetime
 
 import app.storage.supabase_storage as storage
 
+# Capturadas na importacao, antes do conftest trocar pelo fake.
+_salvar_real = storage.salvar
+_ler_real = storage.ler
+
 
 class BucketFake:
     def __init__(self, objetos: list[dict]) -> None:
@@ -24,6 +28,19 @@ class BucketFake:
         limite = min(opcoes.get("limit", 100), 100)
         inicio = opcoes.get("offset", 0)
         return self._objetos[inicio : inicio + limite]
+
+
+class BucketGravador:
+    """Guarda em memoria, pela chave exata recebida - como o Supabase."""
+
+    def __init__(self) -> None:
+        self.objetos: dict[str, bytes] = {}
+
+    def upload(self, chave, conteudo, _opcoes=None):
+        self.objetos[chave] = conteudo
+
+    def download(self, chave):
+        return self.objetos[chave]
 
 
 def _objs(nomes: list[str]) -> list[dict]:
@@ -55,3 +72,27 @@ def test_arquivo_mais_novo_no_fim_da_lista_alfabetica_e_alcancado(monkeypatch) -
 
     assert len(arquivos) == 120
     assert mais_novo["name"] == "A0119.xlsx"
+
+
+# Bug real (2026-10-29): Supabase recusa chave com acento ("InvalidKey") e o
+# cadastro manual de "...conformação botão.pdf" dava 500.
+
+
+def test_chave_remove_acentos_e_mantem_pastas() -> None:
+    chave = storage._chave("uploads/pdfs/01.01.03.0017_Matriz conformação botão.pdf")
+
+    assert chave == "uploads/pdfs/01.01.03.0017_Matriz conformacao botao.pdf"
+
+
+def test_chave_troca_caracteres_que_o_supabase_recusa() -> None:
+    assert storage._chave("uploads/pdfs/peça#1 [rev]º.pdf") == "uploads/pdfs/peca_1 _rev_o.pdf"
+
+
+def test_salvar_e_ler_com_nome_acentuado_chegam_no_mesmo_arquivo(monkeypatch) -> None:
+    bucket = BucketGravador()
+    monkeypatch.setattr(storage, "_bucket", lambda: bucket)
+
+    _salvar_real("uploads/pdfs/conformação.pdf", b"%PDF")
+
+    assert list(bucket.objetos) == ["uploads/pdfs/conformacao.pdf"]
+    assert _ler_real("uploads/pdfs/conformação.pdf") == b"%PDF"

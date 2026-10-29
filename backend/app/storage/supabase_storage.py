@@ -12,6 +12,8 @@ Adotado porque a hospedagem planejada para o backend (Render, plano
 gratuito) nao tem disco persistente - qualquer arquivo salvo localmente
 seria perdido a cada reinicio/deploy.
 """
+import re
+import unicodedata
 from datetime import datetime
 from functools import lru_cache
 
@@ -51,17 +53,29 @@ def _listar_tudo(prefixo: str) -> list[dict]:
         deslocamento += _TAMANHO_PAGINA
 
 
+# O Supabase Storage recusa chaves com acento ("InvalidKey" -> erro 500 no
+# cadastro manual de "...conformação botão.pdf", 2026-10-29). Toda chave
+# passa por aqui: quem chama continua usando o nome original (com acento)
+# e salvar/ler/existe chegam no mesmo objeto.
+_CARACTERES_PROIBIDOS = re.compile(r"[^A-Za-z0-9 !\-_.*'()&$@=;:+,?/]")
+
+
+def _chave(caminho: str) -> str:
+    sem_acento = unicodedata.normalize("NFKD", caminho).encode("ascii", "ignore").decode("ascii")
+    return _CARACTERES_PROIBIDOS.sub("_", sem_acento)
+
+
 def salvar(caminho: str, conteudo: bytes, content_type: str = "application/octet-stream") -> None:
     """Grava (ou sobrescreve) um arquivo no bucket."""
-    _bucket().upload(caminho, conteudo, {"upsert": "true", "content-type": content_type})
+    _bucket().upload(_chave(caminho), conteudo, {"upsert": "true", "content-type": content_type})
 
 
 def ler(caminho: str) -> bytes:
-    return _bucket().download(caminho)
+    return _bucket().download(_chave(caminho))
 
 
 def existe(caminho: str) -> bool:
-    pasta, _, nome = caminho.rpartition("/")
+    pasta, _, nome = _chave(caminho).rpartition("/")
     return any(arquivo["name"] == nome for arquivo in _listar_tudo(pasta))
 
 
