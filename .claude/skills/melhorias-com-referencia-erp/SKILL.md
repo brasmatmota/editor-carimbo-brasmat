@@ -5,7 +5,7 @@ description: >-
   de ERPs e sistemas de chão de fábrica (SAP, TOTVS Protheus, Sankhya, Senior,
   Odoo, Omie, Bling, Nomus, Katana, MRPeasy, Fulcrum, Tulip) pesquisados na
   web, não de memória, com viés de automação, redução de passos manuais e
-  velocidade. Use SEMPRE que o Natan pedir uma funcionalidade nova, uma
+  velocidade. Use SEMPRE que o Vinicius pedir uma funcionalidade nova, uma
   melhoria, uma ideia, "o que dá pra melhorar aqui", opinião sobre uma mudança
   de fluxo ou de tela, relatar uma fricção de uso ("é chato", "demora", "faço
   isso um por um"), ou perguntar como algo "deveria" funcionar — mesmo que não

@@ -42,7 +42,7 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
 
     # Login unico compartilhado (sem papeis/permissoes - "todo mundo ve
-    # tudo", decisao do Natan). Senha nunca em texto puro: gerar o hash
+    # tudo", decisao do Vinicius). Senha nunca em texto puro: gerar o hash
     # com backend/scripts/gerar_hash_senha.py, rodado localmente (a senha
     # em si nunca sai da maquina de quem gera).
     auth_username: str = ""

@@ -41,7 +41,7 @@ class Recorte(Base):
 
     # True = "Recortar" (a area de origem fica em branco depois de
     # colada no destino, tipo Ctrl+X); False = "Copiar" (origem
-    # permanece intacta, tipo Ctrl+C). Decisao do Natan, 2026-08-21:
+    # permanece intacta, tipo Ctrl+C). Decisao do Vinicius, 2026-08-21:
     # expor como duas ferramentas distintas na interface, nao uma
     # checkbox - este campo e so o dado por baixo das duas.
     apagar_origem: Mapped[bool] = mapped_column(Boolean, default=False)

@@ -76,7 +76,7 @@ def processar_desenhos(
     # So casa com os PDFs enviados NESTA sessao (a tela manda a lista).
     # Sem esse filtro, um item novo da planilha pegava sozinho um PDF que
     # ja estava no bucket de uma sessao antiga - risco de imprimir um
-    # desenho desatualizado (Natan, 2026-09-01). None = sem filtro.
+    # desenho desatualizado (Vinicius, 2026-09-01). None = sem filtro.
     nomes_pdfs = _nomes_pdfs_enviados()
     if entrada is not None and entrada.nomes_pdfs is not None:
         permitidos = set(entrada.nomes_pdfs)
@@ -88,7 +88,7 @@ def processar_desenhos(
     # ja existiam (e portanto o Layout/marcacoes ja associados a eles).
     # Cada planilha enviada so ADICIONA ou ATUALIZA os itens que aparecem
     # nela - NUNCA apaga um desenho so porque ele nao esta nesta planilha
-    # (decisao do Natan, 2026-08-17, apos um quase-incidente: o
+    # (decisao do Vinicius, 2026-08-17, apos um quase-incidente: o
     # comportamento antigo tratava cada planilha como uma substituicao
     # completa da fila inteira, entao enviar uma planilha so com pedidos
     # NOVOS - o jeito real como isso e usado - apagava silenciosamente
@@ -360,7 +360,7 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
         alinhamento="esquerda",
         # A sugestao da visao normalmente cai numa area com linha de
         # moldura/borda por baixo (que ela ignora de proposito) - ja vem
-        # com fundo branco pra cobri-la, como o Natan faz na mao.
+        # com fundo branco pra cobri-la, como o Vinicius faz na mao.
         fundo_branco=True,
         posicao_rodape="automatico",
     )
@@ -409,7 +409,7 @@ def _data_entrega_no_carimbo(desenho: Desenho) -> date | None:
 def _formatar_entrega(desenho: Desenho) -> str:
     """Formata a data de entrega (ja antecipada) no padrao brasileiro
     com ano abreviado (DD/MM/AA, ex: "04/09/26") para exibicao no
-    carimbo - ganha espaco/legibilidade (pedido do Natan, 2026-08-13),
+    carimbo - ganha espaco/legibilidade (pedido do Vinicius, 2026-08-13),
     regra que vale pra qualquer ano, nao so 2026."""
     data_no_carimbo = _data_entrega_no_carimbo(desenho)
     if data_no_carimbo is not None:

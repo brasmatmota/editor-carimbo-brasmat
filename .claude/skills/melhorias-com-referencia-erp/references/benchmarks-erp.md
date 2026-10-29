@@ -10,20 +10,20 @@ mudam; aqui está o mapa, não a verdade congelada.
 1. Sistemas de referência (o que cada um resolve bem)
 2. Padrões por problema do editor-carimbo
 3. Buscas sugeridas por tema
-4. Vocabulário: como o mercado chama o que o Natan chama
+4. Vocabulário: como o mercado chama o que o Vinicius chama
 
 ---
 
 ## 1. Sistemas de referência
 
-### Brasileiros (vocabulário e regras batem com a realidade do Natan)
+### Brasileiros (vocabulário e regras batem com a realidade do Vinicius)
 
 | Sistema | Forte em | Por que olhar |
 |---|---|---|
 | **TOTVS Protheus** | PCP, ordem de produção, apontamento, chão de fábrica, impressão de OP em lote | É o ERP dominante em metalúrgica/usinagem no Brasil. O fluxo "OP → roteiro → apontamento → expedição" dele é a referência de vocabulário. |
 | **Sankhya** | Rastreabilidade de OS, MRP, workflow configurável, painel de produção | Bom em "cada etapa da OS gera um evento rastreável" e em telas de acompanhamento em tempo real. |
 | **Senior (Sapiens/Gestão)** | Manufatura discreta, roteiro, controle de qualidade | Referência de roteiro de fabricação e de ponto de controle por operação. |
-| **Nomus ERP Indústria** | PCP para pequena/média indústria, ordem de produção, chão de fábrica simples | Escala parecida com a do Natan. Blog deles tem material didático sobre PCP e apontamento. |
+| **Nomus ERP Indústria** | PCP para pequena/média indústria, ordem de produção, chão de fábrica simples | Escala parecida com a do Vinicius. Blog deles tem material didático sobre PCP e apontamento. |
 | **Omie** | Ordem de produção enxuta, integração com pedido de venda, expedição | Bom exemplo de "ERP leve" — fluxo mínimo viável sem sobrecarga. |
 | **Bling / Tiny** | Etiquetas, impressão em lote, expedição, separação de pedidos | Referência de **impressão em lote e separação** (picking) — muito relevante para a fila de impressão colorida do editor-carimbo. |
 
@@ -33,7 +33,7 @@ mudam; aqui está o mapa, não a verdade congelada.
 |---|---|---|
 | **Odoo Manufacturing (MRP)** | Work orders, roteiro, batch transfers, "work center kanban", relatórios imprimíveis | Open source — dá pra ver a modelagem de dados real. Ótimo em "ordem de trabalho por centro de trabalho" e impressão de ordens em lote. |
 | **Katana MRP** | Fila de produção visual (kanban), priorização por data de entrega, "make-to-order" | A tela de fila de produção deles é a referência de UX para "o que produzir agora, nesta ordem". |
-| **MRPeasy** | PCP para pequena indústria, roteiro, agendamento, código de barras no apontamento | Escala do Natan. Bom em scheduling automático por prazo. |
+| **MRPeasy** | PCP para pequena indústria, roteiro, agendamento, código de barras no apontamento | Escala do Vinicius. Bom em scheduling automático por prazo. |
 | **Fulcrum** | MES moderno, redução de papel no chão de fábrica, digitalização de ordem | Referência de "eliminar o papel" — exatamente a missão do editor-carimbo. |
 | **Tulip** | Apps de chão de fábrica, work instructions visuais, sem papel | Referência de instruções de trabalho visuais e de guiar o operador passo a passo. |
 | **SAP (Business One / S/4HANA PP)** | Padrão-ouro de PCP, lote, rastreabilidade, mensagens de status | Pesado demais pra copiar, mas é o dicionário canônico de conceitos (batch, routing, work center, production order status). |
@@ -88,7 +88,7 @@ A Etapa 11 gera uma ficha de produção para peças cilíndricas sem desenho.
   ERPs BR leem PDF/XML de pedido e pré-preenchem. O editor-carimbo já
   parseia a descrição da bucha no PDF — o padrão do mercado é expandir isso
   (mais formatos, confiança por campo, o usuário só confirma).
-- **Importação incremental**: o Natan sobe planilhas pequenas do dia. ERPs
+- **Importação incremental**: o Vinicius sobe planilhas pequenas do dia. ERPs
   chamam isso de "carga incremental" e sempre fazem upsert, nunca replace —
   já corrigido aqui, manter como princípio.
 - **Defaults aprendidos**: a posição do carimbo por peça semelhante já é
@@ -134,9 +134,9 @@ Rode 2–4 destas, ajustando ao pedido real. Não faça uma busca genérica só.
 
 ---
 
-## 4. Vocabulário — o Natan × o mercado
+## 4. Vocabulário — o Vinicius × o mercado
 
-| Natan diz | Mercado diz | Sistemas onde ver |
+| Vinicius diz | Mercado diz | Sistemas onde ver |
 |---|---|---|
 | desenho / matriz | drawing / tool / part | todos |
 | carimbo | title block stamp / traveler header | Fulcrum, SAP |
@@ -149,4 +149,4 @@ Rode 2–4 destas, ajustando ao pedido real. Não faça uma busca genérica só.
 | sobremetal | stock allowance / machining allowance | MRPeasy, SAP |
 | cadastro manual de 1 item | quick create / ad-hoc order | Omie, Katana |
 
-Usar o termo do mercado na pesquisa e o termo do Natan na resposta.
+Usar o termo do mercado na pesquisa e o termo do Vinicius na resposta.

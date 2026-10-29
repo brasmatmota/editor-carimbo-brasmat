@@ -145,7 +145,7 @@ export function ViewerPage() {
   const [marcacaoSelecionadaId, setMarcacaoSelecionadaId] = useState<number | null>(null);
   const [espessuraPorTipo, setEspessuraPorTipo] = useState<Record<TipoMarcacao, number>>(ESPESSURA_PADRAO);
   // So tem efeito desenhando um rabisco novo (ver MarcacoesLayer) - o
-  // grifo ja e sempre reto. Pedido do Natan: nem todo rabisco deve ser
+  // grifo ja e sempre reto. Pedido do Vinicius: nem todo rabisco deve ser
   // um traco livre/abstrato, as vezes precisa ficar reto.
   const [rabiscoLinhaReta, setRabiscoLinhaReta] = useState(false);
   const [mensagemMarcacao, setMensagemMarcacao] = useState<string | null>(null);

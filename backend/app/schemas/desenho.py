@@ -10,7 +10,7 @@ class ProcessarEntrada(BaseModel):
     `nomes_pdfs` restringe o matching aos PDFs enviados NESTA sessao (a
     tela manda a lista que ela acumulou). Sem isso, um item novo da
     planilha casava sozinho com um PDF que ja estava no bucket de uma
-    sessao antiga - risco de imprimir um desenho desatualizado (Natan,
+    sessao antiga - risco de imprimir um desenho desatualizado (Vinicius,
     2026-09-01). `None`/omitido = casa com todos (compatibilidade)."""
 
     nomes_pdfs: list[str] | None = Field(default=None)

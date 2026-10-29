@@ -3,7 +3,7 @@
 Primeiro teste da `services/vision` - antes disso o endpoint
 `GET /desenhos/{id}/sugestao-posicao` nao tinha cobertura nenhuma.
 
-Regras (Natan, 2026-09-03):
+Regras (Vinicius, 2026-09-03):
 - teto de tamanho = celula de dobra da A4 (3x2) -> ~1/3 x 1/2 da pagina;
 - linha fina (moldura/cota/eixo) pode ficar por baixo do carimbo;
 - se nao couber legivel, devolve None e quem chama usa a posicao padrao.

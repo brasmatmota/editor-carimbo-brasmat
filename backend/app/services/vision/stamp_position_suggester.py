@@ -11,16 +11,16 @@ ou "esta em branco" e busca o maior retangulo livre - "algoritmo do maior
 retangulo numa matriz binaria" (classico, via histograma por linha),
 deterministico, sem IA generativa.
 
-Refinamentos pedidos pelo Natan (2026-09-03):
+Refinamentos pedidos pelo Vinicius (2026-09-03):
 - TETO de tamanho = uma "celula de dobra" da folha. A folha e sempre A4 e
   o esquema de dobra faz 3 colunas x 2 linhas -> celula ~ 1/3 x 1/2 da
   pagina. Sem teto, o algoritmo as vezes sugeria uma caixa gigante so pra
   aproveitar o maior vazio da folha.
 - Linhas finas (moldura, cotas, chamadas, eixos) sao removidas antes da
-  busca - podem ficar por baixo do carimbo (o Natan ja faz isso na mao,
+  busca - podem ficar por baixo do carimbo (o Vinicius ja faz isso na mao,
   com fundo branco). So texto/informacao nao pode ser coberto.
 - Com o teto, varios retangulos empatam na area maxima e o primeiro
-  vence -> desempate natural no topo-esquerda (onde o Natan quer), sem
+  vence -> desempate natural no topo-esquerda (onde o Vinicius quer), sem
   regra explicita de canto.
 """
 from dataclasses import dataclass
@@ -62,7 +62,7 @@ _TETO_RELAXADO_ALTURA = 0.62
 _LARGURA_MINIMA_RELATIVA = 0.15
 _ALTURA_MINIMA_RELATIVA = 0.09
 
-# O carimbo quase sempre vai no canto superior esquerdo (e o que o Natan
+# O carimbo quase sempre vai no canto superior esquerdo (e o que o Vinicius
 # faz na mao). Antes da busca livre, tenta so essa regiao - se tiver um
 # espaco >= minimo ali, ganha mesmo que exista um vao um pouco maior em
 # outro canto. So cai pra busca no resto da folha se o topo-esquerda

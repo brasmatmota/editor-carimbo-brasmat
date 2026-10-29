@@ -82,13 +82,13 @@ _BORDA_TRACEJADA = "[3 3] 0"
 # de seguranca em cima disso.
 _ESPACAMENTO_ENTRE_LINHAS = 1.75
 # Espaco extra ENTRE colunas (alem da margem de cada campo - ver
-# _MARGEM_INTERNA_PONTOS) - sem isso (Natan, 2026-08-13), o campo de uma
+# _MARGEM_INTERNA_PONTOS) - sem isso (Vinicius, 2026-08-13), o campo de uma
 # coluna podia encostar/emendar visualmente no texto da coluna vizinha,
 # especialmente depois da margem de seguranca do texto ter sido apertada.
 _ESPACO_ENTRE_COLUNAS_PONTOS = 3.0
 # Rotulo (ex: "CÓD") desenhado menor que o valor (ex: "CF058254 V") - a
 # informacao que importa de verdade fica maior/mais legivel, e o
-# rotulo (so contexto) ocupa menos espaco (pedido do Natan, 2026-08-13).
+# rotulo (so contexto) ocupa menos espaco (pedido do Vinicius, 2026-08-13).
 _FRACAO_FONTE_ROTULO = 0.72
 # Ascender da Helvetica (fracao do tamanho da fonte) - usado pra alinhar
 # a linha de base do rotulo (fonte menor) com a do valor (fonte maior)
@@ -107,13 +107,13 @@ _ASCENDER_HELV = fitz.Font("helv").ascender
 # uma folga fixa. A quebra de linha do proprio insert_textbox pode divergir um
 # pouco da estimativa de get_text_length - sem essa folga, um campo
 # justo demais quebra no meio da palavra em vez de so encolher. Era 10%
-# (Natan, 2026-08-13: a fonte encolhia bem antes da borda tracejada
+# (Vinicius, 2026-08-13: a fonte encolhia bem antes da borda tracejada
 # chegar perto do fim do texto, sobrando uma folga visivel sem
 # necessidade), depois 3% (curta demais pra duas medidas somadas -
 # rotulo+valor -, chegou a fazer o texto de uma coluna emendar no da
 # coluna vizinha) - 5% e o meio-termo.
 _MARGEM_SEGURANCA_TEXTO = 0.95
-# Aumentado de 5.0 pra 7.0 (pedido do Natan, 2026-08-13): 5pt nao ficava
+# Aumentado de 5.0 pra 7.0 (pedido do Vinicius, 2026-08-13): 5pt nao ficava
 # legivel no desenho impresso.
 _TAMANHO_FONTE_RODAPE = 7.0
 _ESPACO_RODAPE_BORDA_PONTOS = 1.5

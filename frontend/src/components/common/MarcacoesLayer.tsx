@@ -13,7 +13,7 @@ interface MarcacoesLayerProps {
   espessura: number;
   /** So tem efeito com modo="rabisco": forca uma reta (inicio + posicao
    * atual, igual grifo) em vez do traco livre ponto-a-ponto. Pedido do
-   * Natan (2026-08-28) - as vezes o risco precisa ficar reto, nao
+   * Vinicius (2026-08-28) - as vezes o risco precisa ficar reto, nao
    * abstrato, mas ainda com a cor/estilo solido do rabisco (nao do
    * grifo, que e translucido/marca-texto). */
   rabiscoLinhaReta: boolean;

@@ -84,7 +84,7 @@ def _enviar(codigos: list[str], pdfs: list[str]) -> None:
 def test_processar_so_casa_com_pdfs_desta_sessao() -> None:
     """Um PDF que ja esta no bucket (sessao antiga) NAO deve casar sozinho
     com um item novo da planilha - risco de imprimir desenho
-    desatualizado (Natan, 2026-09-01). A tela manda a lista dos PDFs
+    desatualizado (Vinicius, 2026-09-01). A tela manda a lista dos PDFs
     enviados agora; so esses contam."""
     _enviar(["FE0G36455"], ["FE0G36455.pdf"])  # PDF fica no "bucket"
 
