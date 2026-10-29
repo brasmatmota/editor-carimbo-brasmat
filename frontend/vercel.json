@@ -1,5 +1,6 @@
 {
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://editor-carimbo-inteligente.onrender.com/api/$1" }
+    { "source": "/api/(.*)", "destination": "https://editor-carimbo-brasmat.onrender.com/api/$1" },
+    { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

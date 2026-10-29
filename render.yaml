@@ -1,0 +1,47 @@
+# Blueprint do Render: backend FastAPI. O frontend fica na Vercel e repassa
+# /api/* pra ca (ver frontend/vercel.json).
+# Valores marcados com sync: false sao segredos - o Render pede no painel
+# ao criar o Blueprint e eles nunca ficam no repositorio.
+services:
+  - type: web
+    name: editor-carimbo-brasmat
+    runtime: python
+    plan: free
+    # Virginia = mesma regiao AWS do Supabase (us-east-1).
+    region: virginia
+    rootDir: backend
+    buildCommand: pip install .
+    # Migrations antes de subir: banco novo ou desatualizado fica no schema
+    # que o codigo espera, sem passo manual.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_BUCKET
+        value: editor-carimbo
+      - key: AUTH_USERNAME
+        sync: false
+      - key: AUTH_PASSWORD_HASH
+        sync: false
+      - key: AUTH_JWT_SECRET
+        generateValue: true
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "465"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: SMTP_DEFAULT_TO
+        sync: false
