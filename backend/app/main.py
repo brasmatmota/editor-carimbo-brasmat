@@ -4,6 +4,8 @@ Ponto de entrada da aplicacao FastAPI.
 Responsabilidade: montar o app, configurar CORS e registrar o router
 principal. Nenhuma logica de negocio deve viver aqui.
 """
+import logging
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -14,6 +16,7 @@ from app.api.v1.router import api_router
 from app.core.config import get_settings
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title=settings.app_name)
 
@@ -39,6 +42,18 @@ async def erro_de_storage(_request: Request, erro: StorageApiError) -> JSONRespo
     return JSONResponse(
         status_code=502,
         content={"detail": f"O armazenamento de arquivos recusou a operação: {erro.message}"},
+    )
+
+
+@app.exception_handler(Exception)
+async def erro_inesperado(_request: Request, erro: Exception) -> JSONResponse:
+    """Qualquer outra falha: devolve o tipo e a mensagem em `detail` para a
+    tela mostrar a causa real em vez de "Falha ao enviar" (o sistema e de
+    uso interno, entao expor a mensagem ajuda mais do que atrapalha)."""
+    logger.exception("Erro inesperado")
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Erro no servidor ({type(erro).__name__}): {erro}"},
     )
 
 
