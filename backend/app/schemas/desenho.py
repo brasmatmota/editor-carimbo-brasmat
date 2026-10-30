@@ -16,6 +16,21 @@ class ProcessarEntrada(BaseModel):
     nomes_pdfs: list[str] | None = Field(default=None)
 
 
+class CandidatosEntrada(BaseModel):
+    """Corpo de POST /desenhos/candidatos: os codigos da planilha e os
+    caminhos (relativos) de todos os arquivos da pasta de desenhos que o
+    navegador varreu. So nomes - os arquivos em si ficam no PC."""
+
+    codigos: list[str]
+    caminhos: list[str]
+
+
+class CandidatosRead(BaseModel):
+    codigo_interno: str
+    codigo_normalizado: str
+    arquivos: list[str]
+
+
 class DesenhoRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

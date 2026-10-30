@@ -22,13 +22,13 @@ from app.models.especificacao_bucha import EspecificacaoBucha
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
 from app.models.recorte import Recorte
-from app.schemas.desenho import DesenhoRead, ProcessarEntrada
+from app.schemas.desenho import CandidatosEntrada, CandidatosRead, DesenhoRead, ProcessarEntrada
 from app.schemas.email import EnviarEmailEntrada
 from app.schemas.layout import LayoutEntrada, LayoutRead, SugestaoPosicao
 from app.schemas.marcacao import MarcacaoEntrada, MarcacaoRead
 from app.schemas.recorte import RecorteEntrada, RecorteRead
 from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
-from app.services.matching.drawing_matcher import associar
+from app.services.matching.drawing_matcher import associar, listar_candidatos
 from app.services.pdf.pdf_writer import (
     MarcacaoDesenho,
     RecorteDesenho,
@@ -60,6 +60,20 @@ def _excel_mais_recente() -> bytes:
 def _nomes_pdfs_enviados() -> list[str]:
     prefixo = get_settings().uploads_prefix_pdfs
     return [caminho.rsplit("/", 1)[-1] for caminho in storage.listar(prefixo)]
+
+
+@router.post("/candidatos", summary="Lista os arquivos da pasta de desenhos que podem ser de cada codigo")
+def candidatos_na_pasta(entrada: CandidatosEntrada) -> list[CandidatosRead]:
+    """Usa as mesmas regras de nome do matching (ver services/matching),
+    para a busca na pasta e o casamento final nunca divergirem."""
+    return [
+        CandidatosRead(
+            codigo_interno=item.codigo_interno,
+            codigo_normalizado=item.codigo_normalizado,
+            arquivos=item.arquivos,
+        )
+        for item in listar_candidatos(entrada.codigos, entrada.caminhos)
+    ]
 
 
 @router.post("/processar", summary="Casa o Excel mais recente com os PDFs enviados nesta sessao e persiste")

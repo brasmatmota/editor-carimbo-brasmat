@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
 import { HistoricoDesenhos } from "@/components/desenhos/HistoricoDesenhos";
+import { BuscaNaPasta } from "@/components/upload/BuscaNaPasta";
 import { UploadCard } from "@/components/upload/UploadCard";
 import { apiGet, apiPostJson, apiUpload, ApiError } from "@/services/api/client";
 import type { Desenho, RegistroExcel } from "@/types";
@@ -28,6 +29,12 @@ export function DesenhosPage() {
   const [desenhos, setDesenhos] = useState<Desenho[] | null>(null);
   const [erroProcessamento, setErroProcessamento] = useState<string | null>(null);
   const [aba, setAba] = useState<"pendentes" | "aguardando" | "impressos">("pendentes");
+
+  // Memorizado: a busca na pasta dispara a cada lista NOVA de códigos.
+  const codigosPlanilha = useMemo(
+    () => registros?.map((registro) => registro.codigo_interno) ?? null,
+    [registros]
+  );
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
@@ -57,18 +64,19 @@ export function DesenhosPage() {
     }
   }
 
-  async function enviarPdfs(files: FileList) {
+  async function enviarPdfs(files: File[]) {
     setEstadoPdfs("enviando");
     setErroPdfs(null);
     try {
       const formData = new FormData();
-      Array.from(files).forEach((arquivo) => formData.append("arquivos", arquivo));
+      files.forEach((arquivo) => formData.append("arquivos", arquivo));
       const resultado = await apiUpload<string[]>("/uploads/drawings", formData);
       setArquivosSalvos((anteriores) => [...(anteriores ?? []), ...resultado]);
       setEstadoPdfs("ocioso");
     } catch (erro) {
       setErroPdfs(erro instanceof ApiError ? erro.message : "Falha ao enviar os PDFs.");
       setEstadoPdfs("erro");
+      throw erro;
     }
   }
 
@@ -99,7 +107,7 @@ export function DesenhosPage() {
     <div>
       <h1 style={{ marginBottom: 4 }}>Desenhos</h1>
       <p style={{ color: "var(--cor-texto-fraco)", marginBottom: 24 }}>
-        Envie a planilha do ERP e os desenhos em PDF para casar automaticamente.
+        Envie a planilha do ERP: os desenhos são buscados na pasta e casados automaticamente.
       </p>
 
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
@@ -119,12 +127,12 @@ export function DesenhosPage() {
         </UploadCard>
 
         <UploadCard
-          title="Desenhos (PDF)"
-          description="Um ou mais arquivos PDF, nomeados com o código interno."
-          accept=".pdf"
+          title="Desenhos (PDF ou TIF)"
+          description="Para o que não estiver na pasta: arquivos nomeados com o código interno."
+          accept=".pdf,.tif,.tiff"
           multiple
           disabled={estadoPdfs === "enviando"}
-          onFilesSelected={(files) => void enviarPdfs(files)}
+          onFilesSelected={(files) => void enviarPdfs(Array.from(files)).catch(() => {})}
         >
           {erroPdfs && <p style={{ color: "var(--cor-alerta)", fontSize: 13 }}>{erroPdfs}</p>}
           {arquivosSalvos && arquivosSalvos.length > 0 && (
@@ -134,6 +142,11 @@ export function DesenhosPage() {
           )}
         </UploadCard>
       </div>
+
+      <BuscaNaPasta
+        codigos={codigosPlanilha}
+        onEnviar={enviarPdfs}
+      />
 
       <div style={{ marginTop: 24 }}>
         {processando && <p style={{ fontSize: 13, color: "var(--cor-texto-fraco)" }}>Processando…</p>}

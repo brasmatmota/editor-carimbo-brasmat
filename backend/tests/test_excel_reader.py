@@ -194,3 +194,16 @@ def test_nao_deixa_arquivo_travado_apos_leitura(tmp_path: Path) -> None:
     # Se o handle anterior nao foi fechado, sobrescrever o arquivo falha
     # com PermissionError no Windows.
     caminho.write_bytes(caminho.read_bytes())
+
+
+def test_ignora_codigos_de_industrializacao(tmp_path: Path) -> None:
+    """Carimbo e so para venda: codigo terminado em " I" nao entra."""
+    caminho = _criar_planilha(
+        tmp_path,
+        ["Codigo Interno"],
+        [["CFA03290 V"], ["CFA03290 I"], ["IXI"]],
+    )
+
+    codigos = [registro.codigo_interno for registro in ler_planilha(caminho.read_bytes())]
+
+    assert codigos == ["CFA03290 V", "IXI"]

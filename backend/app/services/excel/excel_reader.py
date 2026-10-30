@@ -26,6 +26,12 @@ class RegistroExcel(BaseModel):
     entrega: str | None = None
 
 
+# Codigo terminado em " I" e item de industrializacao no ERP. O carimbo
+# e so para desenhos de VENDA (regra do Vinicius, 2026-10-30), entao
+# essas linhas nem entram na fila.
+_SUFIXO_INDUSTRIALIZACAO = re.compile(r"\s+I$", re.IGNORECASE)
+
+
 class PlanilhaInvalidaError(Exception):
     """Levantado quando a planilha nao tem as colunas minimas esperadas."""
 
@@ -144,7 +150,7 @@ def ler_planilha(conteudo: bytes) -> list[RegistroExcel]:
                 return linha[indice] if indice is not None and indice < len(linha) else None
 
             codigo = valor_de("codigo_interno")
-            if codigo is None:
+            if codigo is None or _SUFIXO_INDUSTRIALIZACAO.search(str(codigo).strip()):
                 continue
 
             pedido_coluna = _como_texto(valor_de("pedido"))

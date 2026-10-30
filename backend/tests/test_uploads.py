@@ -61,3 +61,27 @@ def test_upload_drawings_rejeita_arquivo_nao_pdf() -> None:
     response = client.post("/api/v1/uploads/drawings", files=arquivos)
 
     assert response.status_code == 400
+
+
+def _tif_1x1_bytes() -> bytes:
+    """TIF minimo (1 pixel cinza, sem compressao) montado a mao - o
+    projeto nao depende de Pillow so pra gerar uma imagem de teste."""
+    import struct
+
+    entradas = [  # (tag, tipo SHORT=3/LONG=4, valor)
+        (256, 3, 1), (257, 3, 1), (258, 3, 8), (259, 3, 1),
+        (262, 3, 1), (273, 4, 8 + 2 + 8 * 12 + 4), (278, 3, 1), (279, 4, 1),
+    ]
+    ifd = struct.pack("<H", len(entradas))
+    ifd += b"".join(struct.pack("<HHII", tag, tipo, 1, valor) for tag, tipo, valor in entradas)
+    ifd += struct.pack("<I", 0)
+    return b"II*\x00" + struct.pack("<I", 8) + ifd + b"\x80"
+
+
+def test_upload_drawings_converte_tif_para_pdf() -> None:
+    response = client.post(
+        "/api/v1/uploads/drawings", files=[("arquivos", ("154347.tif", _tif_1x1_bytes(), "image/tiff"))]
+    )
+
+    assert response.status_code == 200
+    assert response.json() == ["154347.pdf"]

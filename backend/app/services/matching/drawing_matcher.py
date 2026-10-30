@@ -22,7 +22,7 @@ Casos sem correspondencia devem ser reportados ao usuario, nunca falhar
 silenciosamente.
 """
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from app.services.excel.excel_reader import RegistroExcel
@@ -101,3 +101,48 @@ def associar(registros: list[RegistroExcel], nomes_pdfs: list[str]) -> list[Resu
         )
 
     return resultados
+
+
+@dataclass
+class CandidatosCodigo:
+    """Todos os arquivos que podem ser o desenho de um codigo - usado na
+    busca na pasta de desenhos, onde a escolha final pode ser do usuario."""
+
+    codigo_interno: str
+    # Codigo sem sufixo de revisao - o nome com que o arquivo escolhido
+    # deve ser enviado, para casar de forma exata em associar().
+    codigo_normalizado: str
+    arquivos: list[str] = field(default_factory=list)
+
+
+def _comeca_com_codigo(chave: str, codigo: str) -> bool:
+    """Codigo seguido de fim ou de separador (ex: "CF1 OF2" casa "CF1",
+    mas "CF12" nao) - com milhares de arquivos na pasta, sem essa fronteira
+    um codigo curto casaria com codigos vizinhos."""
+    return chave.startswith(codigo) and (len(chave) == len(codigo) or not chave[len(codigo)].isalnum())
+
+
+def listar_candidatos(codigos: list[str], caminhos: list[str]) -> list[CandidatosCodigo]:
+    """Para cada codigo, todos os caminhos cujo nome de arquivo pode ser o
+    desenho dele. Ao contrario de associar(), nao escolhe: devolve tudo e
+    deixa a decisao (mais recente, alerta de idade, pergunta ao usuario)
+    para quem chama.
+
+    Primeiro o nome igual ao codigo ou o codigo com texto extra depois;
+    so se nada disso existir, o nome que e o final do codigo (arquivo que
+    omite um prefixo do ERP).
+    """
+    chaves = [(_normalizar(_stem(PurePosixPath(caminho).name)), caminho) for caminho in caminhos]
+
+    resultado: list[CandidatosCodigo] = []
+    for codigo in codigos:
+        normalizado = _normalizar(codigo)
+        arquivos = [caminho for chave, caminho in chaves if _comeca_com_codigo(chave, normalizado)]
+        if not arquivos:
+            arquivos = [
+                caminho
+                for chave, caminho in chaves
+                if len(chave) >= _TAMANHO_MINIMO_PARA_CASAMENTO_PARCIAL and normalizado.endswith(chave)
+            ]
+        resultado.append(CandidatosCodigo(codigo, normalizado, arquivos))
+    return resultado

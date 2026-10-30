@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, UploadFile
 
 from app.core.config import get_settings
 from app.services.excel.excel_reader import PlanilhaInvalidaError, RegistroExcel, ler_planilha
+from app.services.pdf.conversao import EXTENSOES_IMAGEM, imagem_para_pdf
 from app.storage import supabase_storage as storage
 
 router = APIRouter()
@@ -42,18 +43,31 @@ async def upload_excel(arquivo: UploadFile) -> list[RegistroExcel]:
         raise HTTPException(400, str(erro)) from erro
 
 
-@router.post("/drawings", summary="Envia um ou mais desenhos em PDF")
+@router.post("/drawings", summary="Envia um ou mais desenhos em PDF ou TIF")
 async def upload_drawings(arquivos: list[UploadFile]) -> list[str]:
-    """Salva cada PDF enviado e retorna os nomes salvos com sucesso."""
+    """Salva cada desenho enviado e retorna os nomes salvos com sucesso.
+
+    TIF e convertido para PDF aqui e salvo com extensao .pdf - o nome
+    devolvido e o do PDF, que e o que o matching vai procurar.
+    """
     prefixo = get_settings().uploads_prefix_pdfs
     salvos: list[str] = []
 
     for arquivo in arquivos:
-        nome = arquivo.filename or ""
-        if PurePosixPath(nome).suffix.lower() != _EXTENSAO_PDF:
-            raise HTTPException(400, f"'{nome}' nao e um PDF.")
+        caminho = PurePosixPath(arquivo.filename or "")
+        extensao = caminho.suffix.lower()
+        if extensao != _EXTENSAO_PDF and extensao not in EXTENSOES_IMAGEM:
+            raise HTTPException(400, f"'{caminho.name}' nao e um PDF nem um TIF.")
 
         conteudo = await arquivo.read()
+        nome = caminho.name
+        if extensao in EXTENSOES_IMAGEM:
+            try:
+                conteudo = imagem_para_pdf(conteudo)
+            except Exception as erro:  # PyMuPDF levanta tipos variados para imagem corrompida
+                raise HTTPException(400, f"Nao foi possivel converter '{nome}' para PDF.") from erro
+            nome = caminho.with_suffix(_EXTENSAO_PDF).name
+
         storage.salvar(f"{prefixo}/{nome}", conteudo, content_type="application/pdf")
         salvos.append(nome)
 
