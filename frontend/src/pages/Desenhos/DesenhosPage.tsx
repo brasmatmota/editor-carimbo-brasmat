@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
@@ -30,15 +30,32 @@ export function DesenhosPage() {
   const [erroProcessamento, setErroProcessamento] = useState<string | null>(null);
   const [aba, setAba] = useState<"pendentes" | "aguardando" | "impressos">("pendentes");
 
-  // Memorizado: a busca na pasta dispara a cada lista NOVA de códigos.
-  const codigosPlanilha = useMemo(
-    () => registros?.map((registro) => registro.codigo_interno) ?? null,
-    [registros]
-  );
+  // "Desfazer importação": ids que já existiam quando a planilha foi
+  // enviada - o que aparecer depois do /processar foi criado por ela.
+  // null enquanto a fila não carregou (sem isso não há como saber o que
+  // é novo, então o botão não aparece).
+  const idsConhecidos = useRef<Set<number> | null>(null);
+  const idsAntesDaPlanilha = useRef<Set<number> | null>(null);
+  const [idsDaImportacao, setIdsDaImportacao] = useState<number[]>([]);
+  const [desfazendo, setDesfazendo] = useState(false);
+
+  useEffect(() => {
+    if (desenhos) idsConhecidos.current = new Set(desenhos.map((desenho) => desenho.id));
+  }, [desenhos]);
+
+  // Itens da fila ainda sem desenho - é o que a busca na pasta procura,
+  // tanto logo após a planilha quanto ao voltar para a tela. A chave em
+  // texto mantém a mesma lista enquanto o conteúdo não muda.
+  const codigosSemDesenho = (desenhos ?? [])
+    .filter((desenho) => desenho.tipo !== "bucha" && !desenho.encontrado && !desenho.carimbado)
+    .map((desenho) => desenho.codigo_interno);
+  const chaveSemDesenho = codigosSemDesenho.join("|");
+  const codigosParaBuscar = useMemo(() => codigosSemDesenho, [chaveSemDesenho]);
 
   useEffect(() => {
     apiGet<Desenho[]>("/desenhos")
       .then((resultado) => {
+        idsConhecidos.current = new Set(resultado.map((desenho) => desenho.id));
         if (resultado.length > 0) {
           setDesenhos(resultado);
         }
@@ -56,6 +73,8 @@ export function DesenhosPage() {
       const formData = new FormData();
       formData.append("arquivo", files[0]);
       const resultado = await apiUpload<RegistroExcel[]>("/uploads/excel", formData);
+      idsAntesDaPlanilha.current = idsConhecidos.current && new Set(idsConhecidos.current);
+      setIdsDaImportacao([]);
       setRegistros(resultado);
       setEstadoExcel("ocioso");
     } catch (erro) {
@@ -94,7 +113,14 @@ export function DesenhosPage() {
     // enviado ainda nesta visita, manda [] e nada casa ate o usuario
     // subir o desenho atual.
     apiPostJson<Desenho[]>("/desenhos/processar", { nomes_pdfs: arquivosSalvos ?? [] })
-      .then(setDesenhos)
+      .then((fila) => {
+        const antes = idsAntesDaPlanilha.current;
+        if (antes) {
+          setIdsDaImportacao(fila.filter((desenho) => !antes.has(desenho.id)).map((desenho) => desenho.id));
+          idsAntesDaPlanilha.current = null;
+        }
+        setDesenhos(fila);
+      })
       .catch((erro) => {
         setErroProcessamento(
           erro instanceof ApiError ? erro.message : "Falha ao processar os desenhos."
@@ -102,6 +128,35 @@ export function DesenhosPage() {
       })
       .finally(() => setProcessando(false));
   }, [registros, arquivosSalvos]);
+
+  function removerDaFila(ids: number[]) {
+    const removidos = new Set(ids);
+    setDesenhos((atuais) => atuais?.filter((desenho) => !removidos.has(desenho.id)) ?? null);
+  }
+
+  // Nunca desfaz trabalho: o que já foi carimbado ou impresso fica.
+  const desfaziveis = (desenhos ?? []).filter(
+    (desenho) => idsDaImportacao.includes(desenho.id) && !desenho.carimbado && !desenho.impresso
+  );
+
+  async function desfazerImportacao() {
+    const confirmado = window.confirm(
+      `Apagar os ${desfaziveis.length} item(ns) criados por esta planilha?\n\nItens já carimbados ou impressos não são apagados.`
+    );
+    if (!confirmado) return;
+    setDesfazendo(true);
+    try {
+      const ids = desfaziveis.map((desenho) => desenho.id);
+      await apiPostJson<void>("/desenhos/excluir-lote", { ids });
+      removerDaFila(ids);
+      setIdsDaImportacao([]);
+      setRegistros(null);
+    } catch (erro) {
+      alert(erro instanceof ApiError ? erro.message : "Falha ao desfazer a importação.");
+    } finally {
+      setDesfazendo(false);
+    }
+  }
 
   return (
     <div>
@@ -120,8 +175,13 @@ export function DesenhosPage() {
         >
           {erroExcel && <p style={{ color: "var(--cor-alerta)", fontSize: 13 }}>{erroExcel}</p>}
           {registros && (
-            <p style={{ fontSize: 13 }}>
+            <p style={{ fontSize: 13, display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
               ✅ {registros.length} linha(s) encontrada(s).
+              {desfaziveis.length > 0 && (
+                <button disabled={desfazendo} onClick={() => void desfazerImportacao()} style={{ fontSize: 13 }}>
+                  {desfazendo ? "Desfazendo…" : "Desfazer importação"}
+                </button>
+              )}
             </p>
           )}
         </UploadCard>
@@ -144,7 +204,7 @@ export function DesenhosPage() {
       </div>
 
       <BuscaNaPasta
-        codigos={codigosPlanilha}
+        codigos={codigosParaBuscar}
         onEnviar={enviarPdfs}
       />
 
@@ -171,9 +231,7 @@ export function DesenhosPage() {
             {aba === "pendentes" && (
               <DesenhosList
                 desenhos={desenhos.filter((desenho) => !desenho.carimbado)}
-                onExcluido={(id) =>
-                  setDesenhos((atuais) => atuais?.filter((desenho) => desenho.id !== id) ?? null)
-                }
+                onExcluidos={removerDaFila}
               />
             )}
             {aba === "aguardando" && (

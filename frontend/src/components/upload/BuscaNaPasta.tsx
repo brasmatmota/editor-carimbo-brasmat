@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   buscarDesenhos,
   type Candidato,
@@ -6,8 +6,10 @@ import {
   type ResultadoBusca,
 } from "@/services/pastaDesenhos/buscaAutomatica";
 import {
+  type ArquivoNaPasta,
   escolherPasta,
   garantirPermissao,
+  lembrarEscolha,
   listarDesenhos,
   navegadorSuportaPasta,
   pastaSalva,
@@ -17,27 +19,38 @@ type Pasta = Awaited<ReturnType<typeof escolherPasta>>;
 type Etapa = "sem-pasta" | "sem-permissao" | "pronta" | "buscando" | "enviando";
 
 interface BuscaNaPastaProps {
-  /** Códigos da planilha recém-enviada; cada nova lista dispara a busca. */
-  codigos: string[] | null;
+  /** Códigos da fila que ainda estão sem desenho. A busca roda para os
+   * que ainda não foram procurados nesta visita à tela. */
+  codigos: string[];
   onEnviar: (arquivos: File[]) => Promise<void>;
 }
+
+// A listagem da pasta leva alguns segundos na rede; dentro desse prazo a
+// mesma lista serve para as buscas seguintes (ex: planilha enviada logo
+// depois de abrir a tela).
+const VALIDADE_DA_LISTAGEM_MS = 2 * 60 * 1000;
 
 const formatoData = new Intl.DateTimeFormat("pt-BR");
 
 /**
- * Card "Pasta de desenhos": conecta a pasta do servidor uma vez e, a cada
- * planilha enviada, acha e envia sozinho os desenhos sem dúvida. Só o que
- * precisa de decisão (vários arquivos, nome diferente, desenho antigo)
- * fica na tela, já com o mais recente pré-selecionado.
+ * Card "Pasta de desenhos": conecta a pasta do servidor uma vez e acha
+ * sozinho o desenho de cada item da fila que está sem PDF - ao enviar uma
+ * planilha e também ao voltar para a tela. Só o que precisa de decisão
+ * (vários arquivos, nome diferente, desenho antigo) fica na tela.
  */
 export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
   const [pasta, setPasta] = useState<Pasta | null>(null);
   const [etapa, setEtapa] = useState<Etapa>("sem-pasta");
   const [erro, setErro] = useState<string | null>(null);
-  const [enviadosSozinhos, setEnviadosSozinhos] = useState<string[]>([]);
+  const [quantidadeAutomaticos, setQuantidadeAutomaticos] = useState(0);
   const [naoEncontrados, setNaoEncontrados] = useState<string[]>([]);
   const [pendentes, setPendentes] = useState<ResultadoBusca[]>([]);
   const [escolhas, setEscolhas] = useState<Record<string, string>>({});
+  const jaProcurados = useRef(new Set<string>());
+  const listagem = useRef<{ arquivos: ArquivoNaPasta[]; em: number } | null>(null);
+  // Incrementado por "Procurar de novo" para o efeito rodar mesmo sem
+  // mudança na fila.
+  const [rodada, setRodada] = useState(0);
 
   useEffect(() => {
     void pastaSalva().then(async (salva) => {
@@ -49,48 +62,69 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
   }, []);
 
   useEffect(() => {
-    if (codigos && codigos.length > 0 && pasta && etapa === "pronta") {
-      void buscar(pasta, codigos);
-    }
-    // Só uma planilha nova deve disparar a busca, não a mudança de etapa.
-  }, [codigos]);
+    if (!pasta || etapa !== "pronta") return;
+    const novos = codigos.filter((codigo) => !jaProcurados.current.has(codigo));
+    if (novos.length > 0) void buscar(pasta, novos);
+  }, [codigos, pasta, etapa, rodada]);
 
   async function conectar() {
     setErro(null);
     try {
       const escolhida = await escolherPasta();
+      procurarDeNovo();
       setPasta(escolhida);
       setEtapa("pronta");
-      if (codigos?.length) await buscar(escolhida, codigos);
     } catch (falha) {
       if ((falha as DOMException).name !== "AbortError") setErro((falha as Error).message);
     }
   }
 
   async function liberar() {
-    if (!pasta) return;
-    if (await garantirPermissao(pasta)) {
-      setEtapa("pronta");
-      if (codigos?.length) await buscar(pasta, codigos);
+    if (pasta && (await garantirPermissao(pasta))) setEtapa("pronta");
+  }
+
+  /** Esquece o que já foi procurado - o efeito acima busca tudo de novo. */
+  function procurarDeNovo() {
+    jaProcurados.current.clear();
+    listagem.current = null;
+    setPendentes([]);
+    setNaoEncontrados([]);
+    setRodada((atual) => atual + 1);
+  }
+
+  async function arquivosDaPasta(origem: Pasta): Promise<ArquivoNaPasta[]> {
+    if (!listagem.current || Date.now() - listagem.current.em > VALIDADE_DA_LISTAGEM_MS) {
+      listagem.current = { arquivos: await listarDesenhos(origem), em: Date.now() };
     }
+    return listagem.current.arquivos;
   }
 
   async function buscar(origem: Pasta, lista: string[]) {
+    lista.forEach((codigo) => jaProcurados.current.add(codigo));
     setEtapa("buscando");
     setErro(null);
     try {
-      const resultados = await buscarDesenhos([...new Set(lista)], await listarDesenhos(origem));
+      const resultados = await buscarDesenhos([...new Set(lista)], await arquivosDaPasta(origem));
       const automaticos = resultados.filter((item) => item.candidatos.length > 0 && item.motivos.length === 0);
-      setNaoEncontrados(resultados.filter((item) => item.candidatos.length === 0).map((item) => item.codigoInterno));
-      setPendentes(resultados.filter((item) => item.candidatos.length > 0 && item.motivos.length > 0));
-      setEscolhas(
-        Object.fromEntries(resultados.map((item) => [item.codigoInterno, item.candidatos[0]?.caminho ?? ""]))
-      );
-      setEtapa("enviando");
-      await onEnviar(
-        await Promise.all(automaticos.map((item) => prepararEnvio(item.codigoNormalizado, item.candidatos[0])))
-      );
-      setEnviadosSozinhos(automaticos.map((item) => item.codigoInterno));
+      setNaoEncontrados((atuais) => [
+        ...atuais,
+        ...resultados.filter((item) => item.candidatos.length === 0).map((item) => item.codigoInterno),
+      ]);
+      setPendentes((atuais) => [
+        ...atuais,
+        ...resultados.filter((item) => item.candidatos.length > 0 && item.motivos.length > 0),
+      ]);
+      setEscolhas((atuais) => ({
+        ...atuais,
+        ...Object.fromEntries(resultados.map((item) => [item.codigoInterno, item.sugerido])),
+      }));
+      if (automaticos.length > 0) {
+        setEtapa("enviando");
+        await onEnviar(
+          await Promise.all(automaticos.map((item) => prepararEnvio(item.codigoNormalizado, candidatoSugerido(item))))
+        );
+        setQuantidadeAutomaticos((atual) => atual + automaticos.length);
+      }
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Falha ao buscar na pasta.");
     } finally {
@@ -101,15 +135,16 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
   async function usar(itens: ResultadoBusca[]) {
     setEtapa("enviando");
     try {
-      const arquivos = await Promise.all(
-        itens.map((item) =>
-          prepararEnvio(
-            item.codigoNormalizado,
-            item.candidatos.find((candidato) => candidato.caminho === escolhas[item.codigoInterno])!
-          )
-        )
+      const escolhidos = itens.map((item) => ({
+        item,
+        candidato: item.candidatos.find((candidato) => candidato.caminho === escolhas[item.codigoInterno])!,
+      }));
+      await onEnviar(
+        await Promise.all(escolhidos.map(({ item, candidato }) => prepararEnvio(item.codigoNormalizado, candidato)))
       );
-      await onEnviar(arquivos);
+      await Promise.all(
+        escolhidos.map(({ item, candidato }) => lembrarEscolha(item.codigoNormalizado, candidato.caminho))
+      );
       remover(itens);
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Falha ao enviar.");
@@ -122,6 +157,12 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
     const codigosRemovidos = new Set(itens.map((item) => item.codigoInterno));
     setPendentes((atuais) => atuais.filter((item) => !codigosRemovidos.has(item.codigoInterno)));
   }
+
+  // Só mostra o que continua sem desenho na fila: item resolvido por
+  // outro caminho (upload manual, exclusão) some da lista sozinho.
+  const naFila = new Set(codigos);
+  const pendentesVisiveis = pendentes.filter((item) => naFila.has(item.codigoInterno));
+  const naoEncontradosVisiveis = naoEncontrados.filter((codigo) => naFila.has(codigo));
 
   const ocupado = etapa === "buscando" || etapa === "enviando";
 
@@ -149,9 +190,14 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
           </button>
         )}
         {pasta && !ocupado && etapa !== "sem-permissao" && (
-          <button onClick={() => void conectar()} style={{ fontSize: 13 }}>
-            Trocar pasta
-          </button>
+          <>
+            <button onClick={procurarDeNovo} style={{ fontSize: 13 }}>
+              Procurar de novo
+            </button>
+            <button onClick={() => void conectar()} style={{ fontSize: 13 }}>
+              Trocar pasta
+            </button>
+          </>
         )}
         {ocupado && (
           <span style={{ fontSize: 13, color: "var(--cor-texto-fraco)" }}>
@@ -161,26 +207,26 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
       </div>
 
       {erro && <p className="texto-alerta" style={{ fontSize: 13, marginTop: 12 }}>{erro}</p>}
-      {enviadosSozinhos.length > 0 && (
+      {quantidadeAutomaticos > 0 && (
         <p className="texto-sucesso" style={{ fontSize: 13, marginTop: 12 }}>
-          ✓ {enviadosSozinhos.length} desenho(s) encontrado(s) e enviado(s) sozinhos.
+          ✓ {quantidadeAutomaticos} desenho(s) encontrado(s) e enviado(s) sozinhos.
         </p>
       )}
-      {naoEncontrados.length > 0 && (
+      {naoEncontradosVisiveis.length > 0 && (
         <p style={{ fontSize: 13, marginTop: 8, color: "var(--cor-aviso)" }}>
-          Não encontrados na pasta: {naoEncontrados.join(", ")} — envie manualmente abaixo.
+          Não encontrados na pasta: {naoEncontradosVisiveis.join(", ")} — envie manualmente no card acima.
         </p>
       )}
 
-      {pendentes.length > 0 && (
+      {pendentesVisiveis.length > 0 && (
         <div style={{ marginTop: 16 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 8 }}>
-            <strong style={{ fontSize: 14, flex: 1 }}>Precisam da sua decisão ({pendentes.length})</strong>
-            <button className="botao-primario" disabled={ocupado} onClick={() => void usar(pendentes)}>
+            <strong style={{ fontSize: 14, flex: 1 }}>Precisam da sua decisão ({pendentesVisiveis.length})</strong>
+            <button className="botao-primario" disabled={ocupado} onClick={() => void usar(pendentesVisiveis)}>
               Usar todos os selecionados
             </button>
           </div>
-          {pendentes.map((item) => (
+          {pendentesVisiveis.map((item) => (
             <ItemPendente
               key={item.codigoInterno}
               item={item}
@@ -195,6 +241,10 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
       )}
     </div>
   );
+}
+
+function candidatoSugerido(item: ResultadoBusca): Candidato {
+  return item.candidatos.find((candidato) => candidato.caminho === item.sugerido) ?? item.candidatos[0];
 }
 
 interface ItemPendenteProps {

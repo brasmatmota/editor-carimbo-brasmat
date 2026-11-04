@@ -31,6 +31,10 @@ class CandidatosRead(BaseModel):
     arquivos: list[str]
 
 
+class ExcluirLoteEntrada(BaseModel):
+    ids: list[int] = Field(min_length=1)
+
+
 class DesenhoRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

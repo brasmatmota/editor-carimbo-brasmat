@@ -34,7 +34,9 @@ const EXTENSOES_DESENHO = [".pdf", ".tif", ".tiff"];
 const PASTA_IGNORADA = /industrializ/i;
 
 const BANCO = "editor-carimbo";
-const TABELA = "pasta-desenhos";
+const TABELA_PASTA = "pasta-desenhos";
+// Código normalizado -> caminho do arquivo que o usuário escolheu.
+const TABELA_ESCOLHAS = "escolhas";
 const CHAVE = "handle";
 
 export function navegadorSuportaPasta(): boolean {
@@ -43,18 +45,26 @@ export function navegadorSuportaPasta(): boolean {
 
 function abrirBanco(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const pedido = indexedDB.open(BANCO, 1);
-    pedido.onupgradeneeded = () => pedido.result.createObjectStore(TABELA);
+    const pedido = indexedDB.open(BANCO, 2);
+    pedido.onupgradeneeded = () => {
+      for (const tabela of [TABELA_PASTA, TABELA_ESCOLHAS]) {
+        if (!pedido.result.objectStoreNames.contains(tabela)) pedido.result.createObjectStore(tabela);
+      }
+    };
     pedido.onsuccess = () => resolve(pedido.result);
     pedido.onerror = () => reject(pedido.error);
   });
 }
 
-async function operar<T>(modo: IDBTransactionMode, acao: (tabela: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+async function operar<T>(
+  nomeTabela: string,
+  modo: IDBTransactionMode,
+  acao: (tabela: IDBObjectStore) => IDBRequest<T>
+): Promise<T> {
   const banco = await abrirBanco();
   try {
     return await new Promise<T>((resolve, reject) => {
-      const pedido = acao(banco.transaction(TABELA, modo).objectStore(TABELA));
+      const pedido = acao(banco.transaction(nomeTabela, modo).objectStore(nomeTabela));
       pedido.onsuccess = () => resolve(pedido.result);
       pedido.onerror = () => reject(pedido.error);
     });
@@ -66,7 +76,7 @@ async function operar<T>(modo: IDBTransactionMode, acao: (tabela: IDBObjectStore
 /** A pasta autorizada antes, se houver (sem pedir permissão ainda). */
 export async function pastaSalva(): Promise<DirectoryHandleComPermissao | null> {
   try {
-    return (await operar("readonly", (tabela) => tabela.get(CHAVE))) ?? null;
+    return (await operar(TABELA_PASTA, "readonly", (tabela) => tabela.get(CHAVE))) ?? null;
   } catch {
     return null;
   }
@@ -79,7 +89,7 @@ export async function escolherPasta(): Promise<DirectoryHandleComPermissao> {
   }
   const pasta = await window.showDirectoryPicker({ id: "pasta-desenhos", mode: "read" });
   try {
-    await operar("readwrite", (tabela) => tabela.put(pasta, CHAVE));
+    await operar(TABELA_PASTA, "readwrite", (tabela) => tabela.put(pasta, CHAVE));
   } catch {
     // Sem lembrar a pasta (ex: janela anônima) a busca ainda funciona -
     // só pede a pasta de novo na próxima visita.
@@ -120,4 +130,21 @@ export async function listarDesenhos(pasta: DirectoryHandleComPermissao): Promis
 
   await varrer(pasta, "");
   return encontrados;
+}
+
+/** Arquivo escolhido antes para o código, se houver. */
+export async function escolhaLembrada(codigoNormalizado: string): Promise<string | null> {
+  try {
+    return (await operar<string | undefined>(TABELA_ESCOLHAS, "readonly", (tabela) => tabela.get(codigoNormalizado))) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function lembrarEscolha(codigoNormalizado: string, caminho: string): Promise<void> {
+  try {
+    await operar(TABELA_ESCOLHAS, "readwrite", (tabela) => tabela.put(caminho, codigoNormalizado));
+  } catch {
+    // Só uma conveniência: sem ela o site volta a perguntar, nada se perde.
+  }
 }

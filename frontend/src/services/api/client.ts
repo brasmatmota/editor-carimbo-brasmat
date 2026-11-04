@@ -121,6 +121,8 @@ export async function apiPostJson<T>(path: string, corpo: unknown): Promise<T> {
     const erro = await response.json().catch(() => null);
     throw new ApiError(response.status, erro?.detail ?? `Falha ao processar ${path}`);
   }
+  // 204 (ex: /desenhos/excluir-lote) nao tem corpo para ler.
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 

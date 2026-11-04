@@ -22,12 +22,18 @@ from app.models.especificacao_bucha import EspecificacaoBucha
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
 from app.models.recorte import Recorte
-from app.schemas.desenho import CandidatosEntrada, CandidatosRead, DesenhoRead, ProcessarEntrada
+from app.schemas.desenho import (
+    CandidatosEntrada,
+    CandidatosRead,
+    DesenhoRead,
+    ExcluirLoteEntrada,
+    ProcessarEntrada,
+)
 from app.schemas.email import EnviarEmailEntrada
 from app.schemas.layout import LayoutEntrada, LayoutRead, SugestaoPosicao
 from app.schemas.marcacao import MarcacaoEntrada, MarcacaoRead
 from app.schemas.recorte import RecorteEntrada, RecorteRead
-from app.services.excel.excel_reader import PlanilhaInvalidaError, ler_planilha
+from app.services.excel.excel_reader import PlanilhaInvalidaError, RegistroExcel, ler_planilha
 from app.services.matching.drawing_matcher import associar, listar_candidatos
 from app.services.pdf.pdf_writer import (
     MarcacaoDesenho,
@@ -146,6 +152,13 @@ def processar_desenhos(
             # impedir item NOVO de pegar PDF velho, nunca desfazer um
             # casamento que ja foi trabalhado/carimbado.
 
+    chaves_desta_planilha = {(r.registro.codigo_interno, r.registro.pedido) for r in resultados}
+    _associar_pendentes_de_planilhas_anteriores(
+        db,
+        [desenho for chave, desenho in existentes.items() if chave not in chaves_desta_planilha],
+        nomes_pdfs,
+    )
+
     db.commit()
 
     # Devolve a fila INTEIRA (nao so os itens desta planilha) - a tela
@@ -153,6 +166,18 @@ def processar_desenhos(
     # devolver so o lote de agora faria os desenhos de planilhas
     # anteriores sumirem da tela ate a proxima recarga da pagina.
     return [para_leitura(desenho) for desenho in db.query(Desenho).all()]
+
+
+def _associar_pendentes_de_planilhas_anteriores(db: Session, desenhos: list[Desenho], nomes_pdfs: list[str]) -> None:
+    """Itens de planilhas antigas que ainda estao sem PDF tambem casam com
+    os PDFs enviados agora - a busca na pasta reenvia o desenho deles ao
+    voltar a tela, mas eles nao estao na planilha mais recente."""
+    sem_pdf = [d for d in desenhos if d.tipo != "bucha" and d.nome_arquivo_pdf is None]
+    resultados = associar([RegistroExcel(codigo_interno=d.codigo_interno) for d in sem_pdf], nomes_pdfs)
+    for desenho, resultado in zip(sem_pdf, resultados):
+        if resultado.encontrado:
+            desenho.nome_arquivo_pdf = resultado.nome_pdf
+            desenho.encontrado = True
 
 
 _EXTENSAO_PDF = ".pdf"
@@ -252,12 +277,26 @@ def apagar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> None:
     if desenho is None:
         raise HTTPException(404, "Desenho nao encontrado.")
 
-    db.query(Marcacao).filter(Marcacao.desenho_id == desenho_id).delete()
-    db.query(Recorte).filter(Recorte.desenho_id == desenho_id).delete()
-    db.query(Layout).filter(Layout.desenho_id == desenho_id).delete()
-    db.query(EspecificacaoBucha).filter(EspecificacaoBucha.desenho_id == desenho_id).delete()
-    db.delete(desenho)
+    _apagar_com_dependentes(db, desenho)
     db.commit()
+
+
+@router.post("/excluir-lote", status_code=204, summary="Apaga varios desenhos de uma vez")
+def apagar_desenhos_em_lote(entrada: ExcluirLoteEntrada, db: Session = Depends(get_db)) -> None:
+    """Mesma regra de apagar_desenho, para varios ids numa transacao so
+    (ex: desfazer uma planilha enviada por engano). Ids que nao existem
+    mais sao ignorados - outra aba pode ter apagado antes."""
+    for desenho in db.query(Desenho).filter(Desenho.id.in_(entrada.ids)).all():
+        _apagar_com_dependentes(db, desenho)
+    db.commit()
+
+
+def _apagar_com_dependentes(db: Session, desenho: Desenho) -> None:
+    db.query(Marcacao).filter(Marcacao.desenho_id == desenho.id).delete()
+    db.query(Recorte).filter(Recorte.desenho_id == desenho.id).delete()
+    db.query(Layout).filter(Layout.desenho_id == desenho.id).delete()
+    db.query(EspecificacaoBucha).filter(EspecificacaoBucha.desenho_id == desenho.id).delete()
+    db.delete(desenho)
 
 
 @router.get("/{desenho_id}/pdf", summary="Retorna os bytes do PDF associado ao desenho")

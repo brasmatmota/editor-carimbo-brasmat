@@ -212,3 +212,31 @@ def test_apagar_desenho_404_quando_nao_encontrado() -> None:
     resposta = client.delete("/api/v1/desenhos/999")
 
     assert resposta.status_code == 404
+
+
+def test_pdf_enviado_depois_casa_com_item_de_planilha_anterior() -> None:
+    """A busca na pasta reenvia o desenho de um item antigo ao voltar a
+    tela - ele precisa casar mesmo nao estando na planilha mais recente."""
+    _enviar(["CFA00001 V"], [])
+    client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []})
+    _enviar(["CFA00002 V"], ["CFA00001.pdf"])
+
+    fila = client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": ["CFA00001.pdf"]}).json()
+
+    antigo = next(item for item in fila if item["codigo_interno"] == "CFA00001 V")
+    assert antigo["encontrado"] is True
+    assert antigo["nome_arquivo_pdf"] == "CFA00001.pdf"
+
+
+def test_excluir_lote_apaga_so_os_ids_pedidos() -> None:
+    _enviar(["CFA00011", "CFA00012", "CFA00013"], [])
+    fila = client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []}).json()
+    ids = {item["codigo_interno"]: item["id"] for item in fila}
+
+    resposta = client.post(
+        "/api/v1/desenhos/excluir-lote", json={"ids": [ids["CFA00011"], ids["CFA00012"], 999999]}
+    )
+
+    assert resposta.status_code == 204
+    restantes = {item["codigo_interno"] for item in client.get("/api/v1/desenhos").json()}
+    assert restantes == {"CFA00013"}
