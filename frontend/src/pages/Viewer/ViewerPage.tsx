@@ -2,7 +2,7 @@ import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { BotaoAcao, BotaoFerramenta } from "@/components/common/BotaoFerramenta";
 import { Icone } from "@/components/common/Icone";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
@@ -69,6 +69,14 @@ const ALINHAMENTO_TEXTO_CSS: Record<Alinhamento, "left" | "center" | "right"> = 
 export function ViewerPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  // Desenho que acabou de ser carimbado no modo em sequência - mostrado
+  // como confirmação na tela do próximo.
+  const acabouDeCarimbar = (useLocation().state as { carimbado?: { id: number; codigo: string } } | null)?.carimbado;
+  // Só libera a gravação quando o carimbo está na posição definitiva e o
+  // desenho já está na tela: Enter rápido demais gravaria na posição
+  // padrão, antes de a sugestão chegar, num desenho que nem foi visto.
+  const [posicaoPronta, setPosicaoPronta] = useState(false);
+  const [desenhoVisivel, setDesenhoVisivel] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const documentoRef = useRef<PDFDocumentProxy | null>(null);
@@ -201,9 +209,21 @@ export function ViewerPage() {
     setPosicaoRodape(POSICAO_RODAPE_PADRAO);
     setSugestaoInicial(null);
     setMensagemSugestao(null);
+    // Sem isso, avançar para o próximo herdava a tela "PDF gerado" do
+    // anterior (404: o próximo ainda não tem PDF gerado) e o layout dele.
+    setVerGerado(false);
+    setLayoutSalvo(null);
+    setMensagemGravar(null);
+    setMensagemGravarMarcacoes(null);
+    setPosicaoPronta(false);
+
+    // Respostas atrasadas do desenho anterior não podem mexer na caixa
+    // deste: o carimbo seria gravado na posição do desenho errado.
+    let cancelado = false;
 
     apiGet<Desenho[]>("/desenhos")
       .then((lista) => {
+        if (cancelado) return;
         setFilaDesenhos(lista);
         const encontrado = lista.find((item) => String(item.id) === id) ?? null;
         setDesenho(encontrado);
@@ -234,6 +254,7 @@ export function ViewerPage() {
 
     apiGet<Layout | null>(`/desenhos/${id}/layout`)
       .then((layout) => {
+        if (cancelado) return;
         setLayoutSalvo(layout);
         if (layout) {
           setCaixa({
@@ -247,6 +268,7 @@ export function ViewerPage() {
           setAlinhamento(layout.alinhamento);
           setFundoBranco(layout.fundo_branco);
           setPosicaoRodape(layout.posicao_rodape);
+          setPosicaoPronta(true);
           return;
         }
 
@@ -257,7 +279,7 @@ export function ViewerPage() {
         // nada sozinha.
         apiGet<SugestaoPosicao | null>(`/desenhos/${id}/sugestao-posicao`)
           .then((sugestao) => {
-            if (!sugestao) return;
+            if (cancelado || !sugestao) return;
             const caixaSugerida: CaixaRelativa = {
               x: sugestao.x,
               y: sugestao.y,
@@ -285,17 +307,26 @@ export function ViewerPage() {
           .catch(() => {
             // Sem sugestao disponivel (backend indisponivel, PDF ausente,
             // desenho sem area livre suficiente): fica no padrao mesmo.
+          })
+          .finally(() => {
+            if (!cancelado) setPosicaoPronta(true);
           });
       })
       .catch(() => {
         // Sem layout salvo ainda ou backend indisponivel: fica no padrao.
+        if (!cancelado) setPosicaoPronta(true);
       });
+
+    return () => {
+      cancelado = true;
+    };
   }, [id]);
 
   useEffect(() => {
     let cancelado = false;
     setErro(null);
     setNumPaginas(0);
+    setDesenhoVisivel(false);
 
     const caminho = verGerado ? "pdf-gerado" : "pdf";
     // Busca via apiGetBlob (nao pdfjsLib.getDocument({url})) porque essa
@@ -363,11 +394,19 @@ export function ViewerPage() {
       tarefaRenderRef.current = tarefa;
       try {
         await tarefa.promise;
-      } catch {
+      } catch (falha) {
+        // Cancelamento é normal (veio outro render); falha real precisa
+        // aparecer, senão o botão de gravar fica travado sem explicação.
+        if ((falha as Error).name !== "RenderingCancelledException" && !cancelado) {
+          setErro("Não foi possível exibir este desenho.");
+        }
         return;
       }
       if (tarefaRenderRef.current === tarefa) tarefaRenderRef.current = null;
-      if (!cancelado) setCanvasVersao((atual) => atual + 1);
+      if (!cancelado) {
+        setCanvasVersao((atual) => atual + 1);
+        setDesenhoVisivel(true);
+      }
     })();
 
     return () => {
@@ -398,6 +437,8 @@ export function ViewerPage() {
     const alvo = filaDesenhos.slice(indiceAtual + 1).find(pendente) ?? restantes[0];
     return { alvo, quantidade: restantes.length };
   }, [filaDesenhos, id]);
+
+  const podeGravar = posicaoPronta && desenhoVisivel && !gravando && !erro;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -722,6 +763,27 @@ export function ViewerPage() {
     URL.revokeObjectURL(url);
   }
 
+  // Enter faz o gesto principal da tela: grava o carimbo e, com o desenho
+  // já carimbado, vai para o próximo. Sem lista de dependências porque
+  // precisa sempre do estado mais recente da tela.
+  useEffect(() => {
+    function aoTeclar(evento: KeyboardEvent) {
+      // repeat: segurar Enter carimbaria vários desenhos sem conferir.
+      if (evento.key !== "Enter" || evento.repeat) return;
+      const alvo = evento.target as HTMLElement;
+      if (alvo.tagName === "TEXTAREA" || alvo.tagName === "SELECT") return;
+      // Sem isso, o Enter também "clicaria" o último botão usado.
+      evento.preventDefault();
+      if (!verGerado) {
+        if (podeGravar) void gravarCarimbo();
+      } else if (proximoPendente) {
+        navigate(`/desenhos/${proximoPendente.alvo.id}`);
+      }
+    }
+    window.addEventListener("keydown", aoTeclar);
+    return () => window.removeEventListener("keydown", aoTeclar);
+  });
+
   async function gravarCarimbo() {
     setGravando(true);
     setMensagemGravar(null);
@@ -734,7 +796,16 @@ export function ViewerPage() {
       setLayoutSalvo(layout);
       setMensagemSugestao(null);
 
+      const eraPendente = !desenho?.carimbado;
       const atualizado = await apiPost<Desenho>(`/desenhos/${id}/gravar`);
+      // Corrigir um desenho já carimbado fica na tela, para conferir; na
+      // fila de pendentes, segue direto para o próximo.
+      if (eraPendente && proximoPendente) {
+        navigate(`/desenhos/${proximoPendente.alvo.id}`, {
+          state: { carimbado: { id: atualizado.id, codigo: atualizado.codigo_interno } },
+        });
+        return;
+      }
       setDesenho(atualizado);
       setMensagemGravar("Carimbo gravado.");
       setVerGerado(true);
@@ -772,6 +843,16 @@ export function ViewerPage() {
           <h1 style={{ margin: "0 0 2px", fontSize: 20 }}>{desenho?.codigo_interno ?? `Desenho #${id}`}</h1>
           {desenho?.cliente && (
             <p style={{ color: "var(--cor-texto-fraco)", margin: 0, fontSize: 13 }}>{desenho.cliente}</p>
+          )}
+          {acabouDeCarimbar && (
+            <p className="texto-sucesso" style={{ fontSize: 12, margin: "6px 0 0" }}>
+              ✓ {acabouDeCarimbar.codigo} carimbado · <Link to={`/desenhos/${acabouDeCarimbar.id}`}>ver</Link>
+            </p>
+          )}
+          {desenho && !desenho.carimbado && proximoPendente && (
+            <p style={{ color: "var(--cor-texto-fraco)", fontSize: 12, margin: "6px 0 0" }}>
+              Faltam {proximoPendente.quantidade + 1} desenhos para carimbar
+            </p>
           )}
           {verGerado && (
             <p style={{ color: "var(--cor-sucesso)", fontSize: 12, margin: "6px 0 0" }}>
@@ -920,13 +1001,18 @@ export function ViewerPage() {
           </div>
         )}
 
-        {((mostrarFerramentasAnotacao && marcacoes.length > 0) || layoutSalvo || temPdfGerado) && (
+        {(mostrarFerramentasAnotacao || layoutSalvo || temPdfGerado) && (
           <div className="grupo-ferramentas">
             <h3>Gravar / imprimir</h3>
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              {layoutSalvo && (
-                <BotaoAcao icone="carimbo" primario onClick={() => void gravarCarimbo()} disabled={gravando}>
-                  {gravando ? "Gravando…" : "Gravar carimbo"}
+              {(layoutSalvo || mostrarFerramentasAnotacao) && (
+                <BotaoAcao icone="carimbo" primario onClick={() => void gravarCarimbo()} disabled={!podeGravar}>
+                  {gravando ? "Gravando…" : !posicaoPronta ? "Posicionando carimbo…" : verGerado ? "Gravar carimbo" : "Gravar carimbo (Enter)"}
+                </BotaoAcao>
+              )}
+              {desenho && !desenho.carimbado && proximoPendente && (
+                <BotaoAcao icone="proximo" onClick={() => navigate(`/desenhos/${proximoPendente.alvo.id}`)}>
+                  Pular este desenho
                 </BotaoAcao>
               )}
               {mostrarFerramentasAnotacao && marcacoes.length > 0 && (
@@ -968,7 +1054,7 @@ export function ViewerPage() {
                   primario
                   onClick={() => navigate(`/desenhos/${proximoPendente.alvo.id}`)}
                 >
-                  Próximo desenho ({proximoPendente.quantidade} pendente{proximoPendente.quantidade > 1 ? "s" : ""})
+                  Próximo desenho - Enter ({proximoPendente.quantidade} pendente{proximoPendente.quantidade > 1 ? "s" : ""})
                 </BotaoAcao>
                 <p style={{ fontSize: 12, color: "var(--cor-texto-fraco)", margin: "6px 0 0" }}>
                   {proximoPendente.alvo.codigo_interno}

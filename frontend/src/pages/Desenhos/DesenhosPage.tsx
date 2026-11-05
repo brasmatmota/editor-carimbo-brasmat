@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
@@ -158,6 +159,10 @@ export function DesenhosPage() {
     }
   }
 
+  // Porta de entrada do modo em sequência: o Viewer avança sozinho daqui.
+  const primeiroParaCarimbar = (desenhos ?? []).find((desenho) => desenho.encontrado && !desenho.carimbado);
+  const quantidadeParaCarimbar = (desenhos ?? []).filter((desenho) => desenho.encontrado && !desenho.carimbado).length;
+
   return (
     <div>
       <h1 style={{ marginBottom: 4 }}>Desenhos</h1>
@@ -226,6 +231,15 @@ export function DesenhosPage() {
               <BotaoAtivo ativo={aba === "impressos"} onClick={() => setAba("impressos")}>
                 Impressos
               </BotaoAtivo>
+              {primeiroParaCarimbar && (
+                <Link
+                  to={`/desenhos/${primeiroParaCarimbar.id}`}
+                  className="botao-primario"
+                  style={{ marginLeft: "auto", textDecoration: "none", padding: "8px 16px", borderRadius: "var(--raio-controle)", fontSize: 14, fontWeight: 500 }}
+                >
+                  Carimbar todos ({quantidadeParaCarimbar})
+                </Link>
+              )}
             </div>
 
             {aba === "pendentes" && (
