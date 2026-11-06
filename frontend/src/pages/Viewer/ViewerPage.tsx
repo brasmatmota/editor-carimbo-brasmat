@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { BotaoAcao, BotaoFerramenta } from "@/components/common/BotaoFerramenta";
 import { Icone } from "@/components/common/Icone";
+import { CamposCarimbo } from "@/components/common/CamposCarimbo";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
 import { type ModoRecorte, RecortesLayer } from "@/components/common/RecortesLayer";
@@ -53,12 +54,6 @@ const POSICAO_RODAPE_PADRAO: PosicaoRodape = "automatico";
 // Espelha _ALINHAMENTO_TEXTO em backend/app/services/pdf/pdf_writer.py -
 // alinha cada LINHA dentro da propria celula (nao so desloca o bloco
 // inteiro), pra bater com o carimbo final de verdade.
-const ALINHAMENTO_TEXTO_CSS: Record<Alinhamento, "left" | "center" | "right"> = {
-  esquerda: "left",
-  centro: "center",
-  direita: "right",
-};
-
 /**
  * Visualizador de um desenho: renderiza o PDF via PDF.js (canvas) e
  * sobrepoe a caixa editavel do carimbo. Enquanto nao houver layout
@@ -71,7 +66,10 @@ export function ViewerPage() {
   const navigate = useNavigate();
   // Desenho que acabou de ser carimbado no modo em sequência - mostrado
   // como confirmação na tela do próximo.
-  const acabouDeCarimbar = (useLocation().state as { carimbado?: { id: number; codigo: string } } | null)?.carimbado;
+  const estadoNavegacao = useLocation().state as { carimbado?: { id: number; codigo: string }; deRevisao?: boolean } | null;
+  const acabouDeCarimbar = estadoNavegacao?.carimbado;
+  // Aberto pelo "Ajustar" da revisão em grade: ao gravar, volta para a grade.
+  const deRevisao = Boolean(estadoNavegacao?.deRevisao);
   // Só libera a gravação quando o carimbo está na posição definitiva e o
   // desenho já está na tela: Enter rápido demais gravaria na posição
   // padrão, antes de a sugestão chegar, num desenho que nem foi visto.
@@ -798,6 +796,10 @@ export function ViewerPage() {
 
       const eraPendente = !desenho?.carimbado;
       const atualizado = await apiPost<Desenho>(`/desenhos/${id}/gravar`);
+      if (deRevisao) {
+        navigate("/desenhos/revisar");
+        return;
+      }
       // Corrigir um desenho já carimbado fica na tela, para conferir; na
       // fila de pendentes, segue direto para o próximo.
       if (eraPendente && proximoPendente) {
@@ -838,7 +840,11 @@ export function ViewerPage() {
       <aside className="viewer-painel sem-impressao">
         <div>
           <p style={{ marginBottom: 8 }}>
-            <Link to="/desenhos">← Voltar para a lista</Link>
+            {deRevisao ? (
+              <Link to="/desenhos/revisar">← Voltar para a revisão</Link>
+            ) : (
+              <Link to="/desenhos">← Voltar para a lista</Link>
+            )}
           </p>
           <h1 style={{ margin: "0 0 2px", fontSize: 20 }}>{desenho?.codigo_interno ?? `Desenho #${id}`}</h1>
           {desenho?.cliente && (
@@ -1010,7 +1016,7 @@ export function ViewerPage() {
                   {gravando ? "Gravando…" : !posicaoPronta ? "Posicionando carimbo…" : verGerado ? "Gravar carimbo" : "Gravar carimbo (Enter)"}
                 </BotaoAcao>
               )}
-              {desenho && !desenho.carimbado && proximoPendente && (
+              {desenho && !desenho.carimbado && proximoPendente && !deRevisao && (
                 <BotaoAcao icone="proximo" onClick={() => navigate(`/desenhos/${proximoPendente.alvo.id}`)}>
                   Pular este desenho
                 </BotaoAcao>
@@ -1148,41 +1154,12 @@ export function ViewerPage() {
                 backgroundColor: fundoBranco ? "#fff" : undefined,
               }}
             >
-              {layoutPrevia.campos.map((campo, indice) => (
-                <div
-                  key={indice}
-                  style={{
-                    position: "absolute",
-                    left: `${(campo.x / caixaLarguraPx) * 100}%`,
-                    top: `${(campo.y / caixaAlturaPx) * 100}%`,
-                    width: `${(campo.largura / caixaLarguraPx) * 100}%`,
-                    height: `${(campo.altura / caixaAlturaPx) * 100}%`,
-                    lineHeight: `${campo.tamanhoFonte * 1.75}px`,
-                    fontFamily: "Helvetica, Arial, sans-serif",
-                    color: "#000",
-                    textAlign: ALINHAMENTO_TEXTO_CSS[alinhamento],
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    padding: "0 1.5px",
-                    boxSizing: "border-box",
-                  }}
-                >
-                  {/* Rotulo (ex: "CÓD") menor que o valor (ex: "CF058254 V",
-                      a informacao que realmente importa) - dois <span> em
-                      vez de um so texto, alinhados pela linha de base por
-                      padrao do CSS (vertical-align: baseline), sem precisar
-                      calcular isso na mao feito o backend (ver
-                      _desenhar_rotulo_e_valor em pdf_writer.py). */}
-                  {campo.valor ? (
-                    <>
-                      <span style={{ fontSize: campo.tamanhoFonteRotulo }}>{campo.rotulo}: </span>
-                      <span style={{ fontSize: campo.tamanhoFonte }}>{campo.valor}</span>
-                    </>
-                  ) : (
-                    <span style={{ fontSize: campo.tamanhoFonte }}>{campo.rotulo}</span>
-                  )}
-                </div>
-              ))}
+              <CamposCarimbo
+                campos={layoutPrevia.campos}
+                larguraCaixa={caixaLarguraPx}
+                alturaCaixa={caixaAlturaPx}
+                alinhamento={alinhamento}
+              />
             </div>
             {/* Preview do rodape "Impresso em" - fora do container acima
                 (que corta com overflow:hidden) porque o rodape de verdade

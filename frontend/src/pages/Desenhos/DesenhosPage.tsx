@@ -232,13 +232,21 @@ export function DesenhosPage() {
                 Impressos
               </BotaoAtivo>
               {primeiroParaCarimbar && (
-                <Link
-                  to={`/desenhos/${primeiroParaCarimbar.id}`}
-                  className="botao-primario"
-                  style={{ marginLeft: "auto", textDecoration: "none", padding: "8px 16px", borderRadius: "var(--raio-controle)", fontSize: 14, fontWeight: 500 }}
-                >
-                  Carimbar todos ({quantidadeParaCarimbar})
-                </Link>
+                <>
+                  <Link
+                    to="/desenhos/revisar"
+                    className="botao-primario"
+                    style={{ marginLeft: "auto", textDecoration: "none", padding: "8px 16px", borderRadius: "var(--raio-controle)", fontSize: 14, fontWeight: 500 }}
+                  >
+                    Revisar em grade ({quantidadeParaCarimbar})
+                  </Link>
+                  <Link
+                    to={`/desenhos/${primeiroParaCarimbar.id}`}
+                    style={{ alignSelf: "center", padding: "8px 8px", fontSize: 14 }}
+                  >
+                    Carimbar um por um
+                  </Link>
+                </>
               )}
             </div>
 

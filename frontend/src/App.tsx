@@ -8,6 +8,7 @@ import { DesenhosPage } from "@/pages/Desenhos/DesenhosPage";
 import { EspecificacaoBuchaPage } from "@/pages/EspecificacaoBucha/EspecificacaoBuchaPage";
 import { ImprimirPage } from "@/pages/Imprimir/ImprimirPage";
 import { LoginPage } from "@/pages/Login/LoginPage";
+import { RevisarPage } from "@/pages/Desenhos/RevisarPage";
 import { ViewerPage } from "@/pages/Viewer/ViewerPage";
 import { obterToken } from "@/services/auth/token";
 
@@ -26,6 +27,7 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<RotaProtegida><DashboardPage /></RotaProtegida>} />
       <Route path="/desenhos" element={<RotaProtegida><DesenhosPage /></RotaProtegida>} />
+      <Route path="/desenhos/revisar" element={<RotaProtegida><RevisarPage /></RotaProtegida>} />
       <Route path="/cadastro-manual" element={<RotaProtegida><CadastroManualPage /></RotaProtegida>} />
       <Route path="/cadastro-buchas" element={<RotaProtegida><CadastroBuchasPage /></RotaProtegida>} />
       <Route path="/buchas/:id" element={<RotaProtegida><EspecificacaoBuchaPage /></RotaProtegida>} />
