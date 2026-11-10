@@ -19,7 +19,11 @@ from app.db.base import Base
 
 class Desenho(Base):
     __tablename__ = "desenhos"
-    __table_args__ = (UniqueConstraint("codigo_interno", "pedido", name="uq_desenho_codigo_pedido"),)
+    # O item entra na chave: o mesmo codigo aparece em itens diferentes
+    # do mesmo pedido (ver migracao d7e2b5a9c310).
+    __table_args__ = (
+        UniqueConstraint("codigo_interno", "pedido", "item", name="uq_desenho_codigo_pedido_item"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     codigo_interno: Mapped[str] = mapped_column(String, index=True)

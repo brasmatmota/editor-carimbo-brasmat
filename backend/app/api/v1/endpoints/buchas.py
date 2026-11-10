@@ -165,11 +165,12 @@ def _resolver_desenho(db: Session, item: EspecificacaoBuchaEntrada) -> Desenho:
     codigo = (item.codigo_interno or "").strip()
     if not codigo:  # ja barrado no schema, redundancia defensiva
         raise HTTPException(422, "Informe o código interno ou vincule a um item da fila.")
-    desenho = (
-        db.query(Desenho)
-        .filter(Desenho.codigo_interno == codigo, Desenho.pedido == item.pedido)
-        .first()
-    )
+    consulta = db.query(Desenho).filter(Desenho.codigo_interno == codigo, Desenho.pedido == item.pedido)
+    # Mesma chave da planilha (codigo, pedido, item); sem item informado,
+    # vale o primeiro do pedido, como antes.
+    if item.item is not None:
+        consulta = consulta.filter(Desenho.item == item.item)
+    desenho = consulta.first()
     if desenho is None:
         desenho = Desenho(codigo_interno=codigo)
         db.add(desenho)

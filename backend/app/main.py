@@ -45,6 +45,12 @@ async def erro_de_storage(_request: Request, erro: StorageApiError) -> JSONRespo
     )
 
 
+def _resumo(erro: Exception) -> str:
+    """Primeira parte da mensagem: erros do banco trazem o SQL e todos os
+    parametros (centenas de linhas na tela). O completo fica no log."""
+    return str(erro).split("[SQL:")[0].strip()[:400]
+
+
 @app.exception_handler(Exception)
 async def erro_inesperado(_request: Request, erro: Exception) -> JSONResponse:
     """Qualquer outra falha: devolve o tipo e a mensagem em `detail` para a
@@ -53,7 +59,7 @@ async def erro_inesperado(_request: Request, erro: Exception) -> JSONResponse:
     logger.exception("Erro inesperado")
     return JSONResponse(
         status_code=500,
-        content={"detail": f"Erro no servidor ({type(erro).__name__}): {erro}"},
+        content={"detail": f"Erro no servidor ({type(erro).__name__}): {_resumo(erro)}"},
     )
 
 

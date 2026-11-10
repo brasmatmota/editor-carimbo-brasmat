@@ -30,3 +30,17 @@ def test_erro_inesperado_devolve_detail_legivel() -> None:
 
     assert resposta.status_code == 500
     assert resposta.json()["detail"] == "Erro no servidor (ValueError): chave invalida"
+
+
+def test_erro_do_banco_mostra_so_o_resumo() -> None:
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    @app.get("/_teste_erro_sql")
+    def _quebra() -> None:
+        raise RuntimeError("chave duplicada DETAIL: Key (x)=(1) [SQL: INSERT INTO desenhos ...] [parameters: {...}]")
+
+    detalhe = TestClient(app, raise_server_exceptions=False).get("/_teste_erro_sql").json()["detail"]
+
+    assert detalhe == "Erro no servidor (RuntimeError): chave duplicada DETAIL: Key (x)=(1)"

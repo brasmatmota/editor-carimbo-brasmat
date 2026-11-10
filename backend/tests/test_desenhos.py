@@ -240,3 +240,55 @@ def test_excluir_lote_apaga_so_os_ids_pedidos() -> None:
     assert resposta.status_code == 204
     restantes = {item["codigo_interno"] for item in client.get("/api/v1/desenhos").json()}
     assert restantes == {"CFA00013"}
+
+
+def _planilha_com_itens(linhas: list[tuple[str, str, str]]) -> bytes:
+    workbook = Workbook()
+    planilha = workbook.active
+    planilha.append(["Codigo Interno", "Pedido", "Item"])
+    for linha in linhas:
+        planilha.append(list(linha))
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def test_mesmo_codigo_em_itens_diferentes_do_mesmo_pedido() -> None:
+    """Regressao (planilha de 2026-11-10): CF086974 V nos itens 11 e 15 do
+    pedido 2616295 derrubava o processamento da planilha inteira."""
+    client.post(
+        "/api/v1/uploads/excel",
+        files={
+            "arquivo": (
+                "p.xlsx",
+                _planilha_com_itens([("CF086974 V", "2616295", "11"), ("CF086974 V", "2616295", "15")]),
+                "application/octet-stream",
+            )
+        },
+    )
+
+    resposta = client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []})
+
+    assert resposta.status_code == 200
+    assert sorted(item["item"] for item in resposta.json()) == ["11", "15"]
+
+    # Reenviar a mesma planilha atualiza os dois, sem duplicar.
+    assert len(client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []}).json()) == 2
+
+
+def test_linha_repetida_na_planilha_nao_quebra() -> None:
+    client.post(
+        "/api/v1/uploads/excel",
+        files={
+            "arquivo": (
+                "p.xlsx",
+                _planilha_com_itens([("CF000001 V", "1", "1"), ("CF000001 V", "1", "1")]),
+                "application/octet-stream",
+            )
+        },
+    )
+
+    resposta = client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []})
+
+    assert resposta.status_code == 200
+    assert len(resposta.json()) == 1

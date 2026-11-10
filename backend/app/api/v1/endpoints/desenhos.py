@@ -116,18 +116,19 @@ def processar_desenhos(
     # impressos). Se um dia for preciso limpar desenhos antigos, isso
     # deve ser uma acao explicita e separada, nunca um efeito colateral
     # de processar uma planilha.
-    existentes = {
-        (desenho.codigo_interno, desenho.pedido): desenho for desenho in db.query(Desenho).all()
-    }
+    existentes = {_chave(desenho): desenho for desenho in db.query(Desenho).all()}
 
     for resultado in resultados:
         codigo = resultado.registro.codigo_interno
-        chave = (codigo, resultado.registro.pedido)
+        chave = (codigo, resultado.registro.pedido, resultado.registro.item)
 
         desenho = existentes.get(chave)
         if desenho is None:
             desenho = Desenho(codigo_interno=codigo)
             db.add(desenho)
+            # Linha repetida na mesma planilha atualiza este mesmo desenho
+            # em vez de tentar inserir outro com a mesma chave.
+            existentes[chave] = desenho
 
         desenho.pedido = resultado.registro.pedido
         desenho.item = resultado.registro.item
@@ -152,7 +153,9 @@ def processar_desenhos(
             # impedir item NOVO de pegar PDF velho, nunca desfazer um
             # casamento que ja foi trabalhado/carimbado.
 
-    chaves_desta_planilha = {(r.registro.codigo_interno, r.registro.pedido) for r in resultados}
+    chaves_desta_planilha = {
+        (r.registro.codigo_interno, r.registro.pedido, r.registro.item) for r in resultados
+    }
     _associar_pendentes_de_planilhas_anteriores(
         db,
         [desenho for chave, desenho in existentes.items() if chave not in chaves_desta_planilha],
@@ -166,6 +169,12 @@ def processar_desenhos(
     # devolver so o lote de agora faria os desenhos de planilhas
     # anteriores sumirem da tela ate a proxima recarga da pagina.
     return [para_leitura(desenho) for desenho in db.query(Desenho).all()]
+
+
+def _chave(desenho: Desenho) -> tuple[str, str | None, str | None]:
+    """Identidade de um desenho na fila: o mesmo codigo pode estar em
+    itens diferentes do mesmo pedido."""
+    return (desenho.codigo_interno, desenho.pedido, desenho.item)
 
 
 def _associar_pendentes_de_planilhas_anteriores(db: Session, desenhos: list[Desenho], nomes_pdfs: list[str]) -> None:
@@ -201,7 +210,7 @@ async def cadastrar_manual(
     """Alternativa a /processar pra quando so um item precisa ser
     cadastrado - nao compensa montar uma planilha inteira so pra isso.
 
-    Mesma chave de identidade (codigo_interno, pedido) do fluxo via
+    Mesma chave de identidade (codigo_interno, pedido, item) do fluxo via
     planilha (ver processar_desenhos): se ja existir um desenho com essa
     combinacao, atualiza os dados e troca o PDF em vez de criar um
     duplicado - preserva o id e portanto o Layout/marcacoes ja
@@ -224,7 +233,7 @@ async def cadastrar_manual(
 
     desenho = (
         db.query(Desenho)
-        .filter(Desenho.codigo_interno == codigo_interno, Desenho.pedido == pedido)
+        .filter(Desenho.codigo_interno == codigo_interno, Desenho.pedido == pedido, Desenho.item == item)
         .first()
     )
     if desenho is None:
