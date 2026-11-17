@@ -6,6 +6,7 @@ import {
   type ResultadoBusca,
 } from "@/services/pastaDesenhos/buscaAutomatica";
 import {
+  arquivoSumiu,
   type ArquivoNaPasta,
   escolherPasta,
   garantirPermissao,
@@ -42,6 +43,9 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
   const [pasta, setPasta] = useState<Pasta | null>(null);
   const [etapa, setEtapa] = useState<Etapa>("sem-pasta");
   const [erro, setErro] = useState<string | null>(null);
+  // Aviso de arquivo que mudou de lugar: fica até a próxima ação manual,
+  // mesmo com a busca automática que roda logo em seguida.
+  const [aviso, setAviso] = useState<string | null>(null);
   const [quantidadeAutomaticos, setQuantidadeAutomaticos] = useState(0);
   const [naoEncontrados, setNaoEncontrados] = useState<string[]>([]);
   const [pendentes, setPendentes] = useState<ResultadoBusca[]>([]);
@@ -75,7 +79,7 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
       setPasta(escolhida);
       setEtapa("pronta");
     } catch (falha) {
-      if ((falha as DOMException).name !== "AbortError") setErro((falha as Error).message);
+      if ((falha as DOMException).name !== "AbortError") setErro(mensagemDeFalha(falha, "Falha ao conectar a pasta."));
     }
   }
 
@@ -85,11 +89,57 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
 
   /** Esquece o que já foi procurado - o efeito acima busca tudo de novo. */
   function procurarDeNovo() {
+    setAviso(null);
     jaProcurados.current.clear();
     listagem.current = null;
     setPendentes([]);
     setNaoEncontrados([]);
     setRodada((atual) => atual + 1);
+  }
+
+  /** Arquivo mudou de lugar desde a busca: refaz a busca só desses códigos,
+   * com a pasta lida de novo, para oferecer onde ele está agora. */
+  function procurarDeNovoOsCodigos(codigosAfetados: string[]) {
+    codigosAfetados.forEach((codigo) => jaProcurados.current.delete(codigo));
+    listagem.current = null;
+    const afetados = new Set(codigosAfetados);
+    setPendentes((atuais) => atuais.filter((item) => !afetados.has(item.codigoInterno)));
+    setRodada((atual) => atual + 1);
+  }
+
+  /** Lê os arquivos escolhidos; os que sumiram da pasta voltam para a busca
+   * em vez de impedir o envio dos outros. */
+  async function lerParaEnvio(escolhidos: { item: ResultadoBusca; candidato: Candidato }[]) {
+    const leituras = await Promise.allSettled(
+      escolhidos.map(({ item, candidato }) => prepararEnvio(item.codigoNormalizado, candidato))
+    );
+    const arquivos: File[] = [];
+    const lidos: typeof escolhidos = [];
+    const sumidos: string[] = [];
+    leituras.forEach((leitura, indice) => {
+      if (leitura.status === "fulfilled") {
+        arquivos.push(leitura.value);
+        lidos.push(escolhidos[indice]);
+      } else if (arquivoSumiu(leitura.reason)) {
+        sumidos.push(escolhidos[indice].item.codigoInterno);
+      } else {
+        throw leitura.reason;
+      }
+    });
+    if (sumidos.length > 0) {
+      setAviso(
+        `${sumidos.join(", ")}: o arquivo não está mais no lugar onde estava (foi movido, renomeado ou apagado). Já procurei de novo na pasta.`
+      );
+      procurarDeNovoOsCodigos(sumidos);
+    }
+    return { arquivos, lidos };
+  }
+
+  function mensagemDeFalha(falha: unknown, padrao: string): string {
+    if (arquivoSumiu(falha)) {
+      return `Não consegui abrir a pasta “${pasta?.name ?? "de desenhos"}”. Confira se o servidor está ligado (abra a pasta no Windows Explorer) e clique em Procurar de novo.`;
+    }
+    return falha instanceof Error ? falha.message : padrao;
   }
 
   async function arquivosDaPasta(origem: Pasta): Promise<ArquivoNaPasta[]> {
@@ -120,13 +170,19 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
       }));
       if (automaticos.length > 0) {
         setEtapa("enviando");
-        await onEnviar(
-          await Promise.all(automaticos.map((item) => prepararEnvio(item.codigoNormalizado, candidatoSugerido(item))))
+        const { arquivos } = await lerParaEnvio(
+          automaticos.map((item) => ({ item, candidato: candidatoSugerido(item) }))
         );
-        setQuantidadeAutomaticos((atual) => atual + automaticos.length);
+        if (arquivos.length > 0) {
+          await onEnviar(arquivos);
+          setQuantidadeAutomaticos((atual) => atual + arquivos.length);
+        }
       }
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Falha ao buscar na pasta.");
+      // Os códigos continuam marcados como procurados de propósito: tentar
+      // de novo sozinho viraria um loop enquanto o servidor estiver fora.
+      // Quem refaz é o "Procurar de novo", que a mensagem indica.
+      setErro(mensagemDeFalha(falha, "Falha ao buscar na pasta."));
     } finally {
       setEtapa("pronta");
     }
@@ -139,15 +195,12 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
         item,
         candidato: item.candidatos.find((candidato) => candidato.caminho === escolhas[item.codigoInterno])!,
       }));
-      await onEnviar(
-        await Promise.all(escolhidos.map(({ item, candidato }) => prepararEnvio(item.codigoNormalizado, candidato)))
-      );
-      await Promise.all(
-        escolhidos.map(({ item, candidato }) => lembrarEscolha(item.codigoNormalizado, candidato.caminho))
-      );
-      remover(itens);
+      const { arquivos, lidos } = await lerParaEnvio(escolhidos);
+      if (arquivos.length > 0) await onEnviar(arquivos);
+      await Promise.all(lidos.map(({ item, candidato }) => lembrarEscolha(item.codigoNormalizado, candidato.caminho)));
+      remover(lidos.map(({ item }) => item));
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Falha ao enviar.");
+      setErro(mensagemDeFalha(falha, "Falha ao enviar."));
     } finally {
       setEtapa("pronta");
     }
@@ -207,6 +260,7 @@ export function BuscaNaPasta({ codigos, onEnviar }: BuscaNaPastaProps) {
       </div>
 
       {erro && <p className="texto-alerta" style={{ fontSize: 13, marginTop: 12 }}>{erro}</p>}
+      {aviso && <p style={{ fontSize: 13, marginTop: 12, color: "var(--cor-aviso)" }}>{aviso}</p>}
       {quantidadeAutomaticos > 0 && (
         <p className="texto-sucesso" style={{ fontSize: 13, marginTop: 12 }}>
           ✓ {quantidadeAutomaticos} desenho(s) encontrado(s) e enviado(s) sozinhos.

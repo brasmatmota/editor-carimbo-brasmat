@@ -119,7 +119,13 @@ export async function listarDesenhos(pasta: DirectoryHandleComPermissao): Promis
     for await (const item of diretorio.values()) {
       if (item.kind === "directory") {
         if (!PASTA_IGNORADA.test(item.name)) {
-          subpastas.push(varrer(item as DirectoryHandleComPermissao, `${prefixo}${item.name}/`));
+          // Subpasta que some ou fica inacessível durante a varredura (alguém
+          // movendo arquivos no servidor) não derruba a busca inteira.
+          subpastas.push(
+            varrer(item as DirectoryHandleComPermissao, `${prefixo}${item.name}/`).catch((falha) => {
+              console.warn(`Pasta ignorada na busca: ${prefixo}${item.name}`, falha);
+            })
+          );
         }
       } else if (ehDesenho(item.name)) {
         encontrados.push({ caminho: `${prefixo}${item.name}`, handle: item as FileSystemFileHandle });
@@ -130,6 +136,12 @@ export async function listarDesenhos(pasta: DirectoryHandleComPermissao): Promis
 
   await varrer(pasta, "");
   return encontrados;
+}
+
+/** Arquivo ou pasta que não está mais onde estava (movido, renomeado,
+ * apagado) ou servidor fora do ar - o navegador avisa com NotFoundError. */
+export function arquivoSumiu(falha: unknown): boolean {
+  return falha instanceof DOMException && falha.name === "NotFoundError";
 }
 
 /** Arquivo escolhido antes para o código, se houver. */

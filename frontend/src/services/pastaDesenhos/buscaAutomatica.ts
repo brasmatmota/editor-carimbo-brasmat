@@ -76,7 +76,9 @@ export async function buscarDesenhos(codigos: string[], arquivos: ArquivoNaPasta
 
   return Promise.all(
     resposta.map(async (item) => {
-      const candidatos = await Promise.all(
+      // Arquivo que sumiu entre a listagem e a leitura da data é descartado
+      // sozinho, sem derrubar os outros candidatos nem os outros códigos.
+      const leituras = await Promise.allSettled(
         item.arquivos.map(async (caminho) => {
           const handle = handlePorCaminho.get(caminho)!;
           const arquivo = await handle.getFile();
@@ -84,6 +86,7 @@ export async function buscarDesenhos(codigos: string[], arquivos: ArquivoNaPasta
           return { caminho, nome: arquivo.name, modificadoEm, antigo: modificadoEm < limite, handle };
         })
       );
+      const candidatos = leituras.flatMap((leitura) => (leitura.status === "fulfilled" ? [leitura.value] : []));
       candidatos.sort((a, b) => b.modificadoEm.getTime() - a.modificadoEm.getTime());
       const lembrado = await escolhaLembrada(item.codigo_normalizado);
       const lembradoExiste = candidatos.some((candidato) => candidato.caminho === lembrado);
