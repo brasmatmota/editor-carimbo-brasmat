@@ -9,10 +9,6 @@ import { criarFilaLimitada } from "@/utils/filaLimitada";
 const buscarPosicaoNaFila = criarFilaLimitada(3);
 const gravarNaFila = criarFilaLimitada(3);
 
-function porClienteECodigo(a: Desenho, b: Desenho): number {
-  return (a.cliente ?? "").localeCompare(b.cliente ?? "") || a.codigo_interno.localeCompare(b.codigo_interno);
-}
-
 /**
  * Revisão em grade: todos os desenhos pendentes de uma vez, com o carimbo
  * já na posição sugerida. O usuário confere com os olhos e aprova; só o
@@ -35,7 +31,9 @@ export function RevisarPage() {
     apiGet<Desenho[]>("/desenhos")
       .then((fila) => {
         if (cancelado) return;
-        const pendentes = fila.filter((desenho) => desenho.encontrado && !desenho.carimbado).sort(porClienteECodigo);
+        // Mantém a ordem da fila (entrega mais próxima primeiro): o urgente
+        // aparece no topo da grade.
+        const pendentes = fila.filter((desenho) => desenho.encontrado && !desenho.carimbado);
         setDesenhos(pendentes);
         pendentes.forEach((desenho) => {
           void buscarPosicaoNaFila(() => (cancelado ? Promise.resolve(null) : buscarPosicao(desenho.id)))

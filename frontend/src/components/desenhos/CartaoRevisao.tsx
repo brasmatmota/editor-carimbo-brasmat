@@ -3,6 +3,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { CamposCarimbo } from "@/components/common/CamposCarimbo";
+import { BadgeEntrega } from "@/components/desenhos/BadgeEntrega";
 import { apiGetBlob } from "@/services/api/client";
 import type { PosicaoCarimbo } from "@/services/stamp/aprovacaoEmLote";
 import { calcularLayoutCarimbo, camposDoDesenho } from "@/services/stamp/layoutPreview";
@@ -115,7 +116,10 @@ export function CartaoRevisao({ desenho, posicao, marcado, erro, gravando, onAlt
           {desenho.codigo_interno}
         </strong>
       </label>
-      <p style={{ margin: 0, fontSize: 12, color: "var(--cor-texto-fraco)" }}>{desenho.cliente ?? "Cliente não informado"}</p>
+      <p style={{ margin: 0, fontSize: 12, color: "var(--cor-texto-fraco)", display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <span>{desenho.cliente ?? "Cliente não informado"}</span>
+        <span>· Entrega <BadgeEntrega entrega={desenho.entrega} /></span>
+      </p>
 
       {/* Fundo sempre branco: a miniatura mostra a folha, também no tema escuro. */}
       <div ref={areaRef} style={{ position: "relative", background: "#fff", border: "1px solid var(--cor-borda)", borderRadius: 8, overflow: "hidden", minHeight: 160 }}>

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { apiDelete, apiPostJson, ApiError } from "@/services/api/client";
+import { BadgeEntrega } from "@/components/desenhos/BadgeEntrega";
 import type { Desenho } from "@/types";
 
 interface DesenhosListProps {
@@ -144,6 +145,7 @@ export function DesenhosList({ desenhos, onExcluidos }: DesenhosListProps) {
             <th style={{ padding: "8px 4px" }}>Código</th>
             <th style={{ padding: "8px 4px" }}>Cliente</th>
             <th style={{ padding: "8px 4px" }}>Pedido</th>
+            <th style={{ padding: "8px 4px" }}>Entrega</th>
             <th style={{ padding: "8px 4px" }}>Cor</th>
             <th style={{ padding: "8px 4px" }}>Status</th>
             <th style={{ padding: "8px 4px" }} />
@@ -166,6 +168,9 @@ export function DesenhosList({ desenhos, onExcluidos }: DesenhosListProps) {
               </td>
               <td style={{ padding: "8px 4px" }}>{desenho.cliente ?? "—"}</td>
               <td style={{ padding: "8px 4px" }}>{desenho.pedido ?? "—"}</td>
+              <td style={{ padding: "8px 4px" }}>
+                <BadgeEntrega entrega={desenho.entrega} />
+              </td>
               <td style={{ padding: "8px 4px" }}>
                 <BadgeCorImpressao cor={desenho.cor_impressao} />
               </td>

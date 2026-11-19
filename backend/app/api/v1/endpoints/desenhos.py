@@ -168,7 +168,20 @@ def processar_desenhos(
     # inicial usa essa resposta pra substituir a lista exibida, entao
     # devolver so o lote de agora faria os desenhos de planilhas
     # anteriores sumirem da tela ate a proxima recarga da pagina.
-    return [para_leitura(desenho) for desenho in db.query(Desenho).all()]
+    return [para_leitura(desenho) for desenho in _fila_por_entrega(db)]
+
+
+def _fila_por_entrega(db: Session) -> list[Desenho]:
+    """Entrega mais proxima primeiro - a ordem da fila e a ordem do
+    "carimbar um por um" e da revisao em grade, entao o urgente sai antes
+    (Vinicius: "cai o pedido e o quanto antes o desenho estiver pronto").
+    `entrega` e texto AAAA-MM-DD, que ordena certo como string; sem data
+    vai para o fim."""
+    return (
+        db.query(Desenho)
+        .order_by(Desenho.entrega.is_(None), Desenho.entrega, Desenho.codigo_interno, Desenho.id)
+        .all()
+    )
 
 
 def _chave(desenho: Desenho) -> tuple[str, str | None, str | None]:
@@ -256,8 +269,7 @@ async def cadastrar_manual(
 
 @router.get("", summary="Lista os desenhos ja processados")
 def listar_desenhos(db: Session = Depends(get_db)) -> list[DesenhoRead]:
-    desenhos = db.query(Desenho).order_by(Desenho.codigo_interno).all()
-    return [para_leitura(desenho) for desenho in desenhos]
+    return [para_leitura(desenho) for desenho in _fila_por_entrega(db)]
 
 
 @router.delete("/{desenho_id}", status_code=204, summary="Apaga um desenho e tudo que depende dele")

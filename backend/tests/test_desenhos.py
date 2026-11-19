@@ -329,3 +329,19 @@ def test_sugestao_usa_o_ultimo_desenho_igual_carimbado() -> None:
 
     assert sugestao["origem"] == "parecido"
     assert sugestao["x"] == 0.1
+
+
+def test_fila_vem_por_entrega_mais_proxima_e_sem_data_no_fim() -> None:
+    workbook = Workbook()
+    planilha = workbook.active
+    planilha.append(["Codigo Interno", "Data de Entrega"])
+    for codigo, entrega in [("A-SEM-DATA", None), ("B-DEZ", "2026-12-10"), ("C-NOV", "2026-11-20")]:
+        planilha.append([codigo, entrega])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    client.post("/api/v1/uploads/excel", files={"arquivo": ("p.xlsx", buffer.getvalue(), "application/octet-stream")})
+
+    processada = [item["codigo_interno"] for item in client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": []}).json()]
+    listada = [item["codigo_interno"] for item in client.get("/api/v1/desenhos").json()]
+
+    assert processada == listada == ["C-NOV", "B-DEZ", "A-SEM-DATA"]
