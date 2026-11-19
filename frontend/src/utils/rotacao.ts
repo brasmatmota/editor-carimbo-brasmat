@@ -78,3 +78,15 @@ export function girarRecorte(r: Recorte, delta: number): Recorte {
     destino_y: destino.y,
   };
 }
+
+/**
+ * Rotação com que a página deve aparecer na tela para bater com o PDF
+ * gravado. No pdf.js, `getViewport({ rotation })` SUBSTITUI a rotação
+ * interna da página (/Rotate) em vez de somar; o backend (girar_paginas)
+ * soma. Sem somar aqui também, um desenho deitado salvo em retrato com
+ * /Rotate 90 aparecia em pé na tela e o carimbo era gravado em outro
+ * lugar (desenho 12011782 V da FEY, 2026-11-19).
+ */
+export function rotacaoNaTela(rotacaoDaPagina: number, rotacaoDoDesenho: number): 0 | 90 | 180 | 270 {
+  return normalizar(rotacaoDaPagina + rotacaoDoDesenho);
+}

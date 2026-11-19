@@ -292,3 +292,40 @@ def test_linha_repetida_na_planilha_nao_quebra() -> None:
 
     assert resposta.status_code == 200
     assert len(resposta.json()) == 1
+
+
+def _pdf_valido() -> bytes:
+    import fitz
+
+    documento = fitz.open()
+    documento.new_page(width=595, height=842)
+    return documento.tobytes()
+
+
+def test_sugestao_usa_o_ultimo_desenho_igual_carimbado() -> None:
+    """"Quando vier outro igual, grava igual o ultimo carimbo feito": um
+    layout so salvo (nunca gravado) de outro pedido nao passa na frente."""
+    client.post(
+        "/api/v1/uploads/excel",
+        files={
+            "arquivo": (
+                "p.xlsx",
+                _planilha_com_itens([("CF555 V", "1", "1"), ("CF555 V", "2", "1"), ("CF555 V", "3", "1")]),
+                "application/octet-stream",
+            )
+        },
+    )
+    client.post("/api/v1/uploads/drawings", files=[("arquivos", ("CF555.pdf", _pdf_valido(), "application/pdf"))])
+    fila = client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": ["CF555.pdf"]}).json()
+    por_pedido = {item["pedido"]: item["id"] for item in fila}
+    layout = {"pagina": 1, "y": 0.7, "largura": 0.3, "altura": 0.15}
+
+    client.put(f"/api/v1/desenhos/{por_pedido['1']}/layout", json={**layout, "x": 0.1})
+    assert client.post(f"/api/v1/desenhos/{por_pedido['1']}/gravar").status_code == 200
+    # Salvo depois, mas nunca gravado:
+    client.put(f"/api/v1/desenhos/{por_pedido['2']}/layout", json={**layout, "x": 0.5})
+
+    sugestao = client.get(f"/api/v1/desenhos/{por_pedido['3']}/sugestao-posicao").json()
+
+    assert sugestao["origem"] == "parecido"
+    assert sugestao["x"] == 0.1

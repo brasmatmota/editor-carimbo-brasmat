@@ -11,7 +11,7 @@ import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/Marcacoes
 import { type ModoRecorte, RecortesLayer } from "@/components/common/RecortesLayer";
 import { RodapePosicaoPicker } from "@/components/common/RodapePosicaoPicker";
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPostJson, apiPut, ApiError } from "@/services/api/client";
-import { girarCaixa, girarPonto, girarRecorte } from "@/utils/rotacao";
+import { girarCaixa, girarPonto, girarRecorte, rotacaoNaTela } from "@/utils/rotacao";
 import {
   calcularLayoutCarimbo,
   camposDoDesenho,
@@ -376,11 +376,12 @@ export function ViewerPage() {
       const pagina = await documento.getPage(paginaAtual);
       if (cancelado) return;
 
-      // `rotation` gira a pagina na exibicao (0/90/180/270, horario) -
-      // some com o /Rotate que o PDF ja tenha. viewport.width/height ja
-      // vem trocado; todos os overlays sao em % do container, entao
-      // acompanham sozinhos.
-      const viewport = pagina.getViewport({ scale: ESCALA_RENDER, rotation: rotacaoDesenho });
+      // Original: /Rotate da pagina + giro escolhido no site, igual o backend
+      // grava. PDF gerado: o /Rotate dele ja inclui o giro, nao soma de novo.
+      // viewport.width/height ja vem trocado; todos os overlays sao em % do
+      // container, entao acompanham sozinhos.
+      const rotacao = rotacaoNaTela(pagina.rotate, verGerado ? 0 : rotacaoDesenho);
+      const viewport = pagina.getViewport({ scale: ESCALA_RENDER, rotation: rotacao });
       const contexto = canvas.getContext("2d");
       if (!contexto) return;
 
@@ -410,7 +411,7 @@ export function ViewerPage() {
     return () => {
       cancelado = true;
     };
-  }, [paginaAtual, numPaginas, rotacaoDesenho]);
+  }, [paginaAtual, numPaginas, rotacaoDesenho, verGerado]);
 
   const paginaDoCarimbo = layoutSalvo?.pagina ?? paginaAtual;
   const mostrarCaixa = !verGerado && numPaginas > 0 && paginaAtual === paginaDoCarimbo;

@@ -379,11 +379,19 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
     if desenho is None or desenho.nome_arquivo_pdf is None:
         raise HTTPException(404, "Desenho nao encontrado ou sem PDF associado.")
 
+    # O ultimo CARIMBADO vem primeiro (pedido do Vinicius, 2026-11-19: "quando
+    # vier outro igual, grava igual o ultimo carimbo feito") - uma posicao
+    # so salva, nunca gravada, pode ter ficado pela metade. Sem nenhum
+    # carimbado, vale o layout salvo mais recente, como antes.
     layout_parecido = (
         db.query(Layout)
         .join(Desenho, Layout.desenho_id == Desenho.id)
         .filter(Desenho.codigo_interno == desenho.codigo_interno, Desenho.id != desenho_id)
-        .order_by(Layout.atualizado_em.desc())
+        .order_by(
+            Desenho.carimbado.desc(),
+            Desenho.carimbado_em.desc().nulls_last(),
+            Layout.atualizado_em.desc(),
+        )
         .first()
     )
     if layout_parecido is not None:

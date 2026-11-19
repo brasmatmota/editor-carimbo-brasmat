@@ -8,6 +8,7 @@ import type { PosicaoCarimbo } from "@/services/stamp/aprovacaoEmLote";
 import { calcularLayoutCarimbo, camposDoDesenho } from "@/services/stamp/layoutPreview";
 import type { Desenho } from "@/types";
 import { criarFilaLimitada } from "@/utils/filaLimitada";
+import { rotacaoNaTela } from "@/utils/rotacao";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -59,8 +60,10 @@ export function CartaoRevisao({ desenho, posicao, marcado, erro, gravando, onAlt
       try {
         const documento = await tarefaDocumento.promise;
         const paginaPdf = await documento.getPage(numeroPagina);
-        const base = paginaPdf.getViewport({ scale: 1, rotation: rotacao });
-        const viewport = paginaPdf.getViewport({ scale: LARGURA_MINIATURA_PX / base.width, rotation: rotacao });
+        // Mesma rotação do editor e do PDF gravado (ver rotacaoNaTela).
+        const rotacaoExibida = rotacaoNaTela(paginaPdf.rotate, rotacao);
+        const base = paginaPdf.getViewport({ scale: 1, rotation: rotacaoExibida });
+        const viewport = paginaPdf.getViewport({ scale: LARGURA_MINIATURA_PX / base.width, rotation: rotacaoExibida });
         const canvas = canvasRef.current;
         const contexto = canvas?.getContext("2d");
         if (cancelado || !canvas || !contexto) return;
