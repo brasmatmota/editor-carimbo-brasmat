@@ -21,6 +21,7 @@ from app.models.desenho import Desenho
 from app.models.especificacao_bucha import EspecificacaoBucha
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
+from app.models.posicao_conhecida import PosicaoConhecida
 from app.models.recorte import Recorte
 from app.schemas.desenho import (
     CandidatosEntrada,
@@ -381,10 +382,12 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
        visto nos dados reais: o mesmo PDF aparece em varios pedidos). Se
        o usuario ja ajustou manualmente uma vez, todo desenho igual
        nasce com esse ajuste.
-    2. Sem nenhum igual ainda ajustado, tenta achar a maior area livre
+    2. Sem nenhum igual aqui, a posicao com que o codigo foi carimbado
+       no site antigo (models/posicao_conhecida.py), se houver.
+    3. Senao, tenta achar a maior area livre
        de tinta na primeira pagina via visao computacional
        (services/vision) - IA que so sugere, nunca escreve no PDF.
-    3. Se nada servir (desenho sem PDF, area livre pequena demais),
+    4. Se nada servir (desenho sem PDF, area livre pequena demais),
        devolve None - o frontend cai no padrao de sempre.
     """
     desenho = db.get(Desenho, desenho_id)
@@ -419,6 +422,23 @@ def sugerir_posicao_carimbo(desenho_id: int, db: Session = Depends(get_db)) -> S
             alinhamento=layout_parecido.alinhamento,
             fundo_branco=layout_parecido.fundo_branco,
             posicao_rodape=layout_parecido.posicao_rodape,
+        )
+
+    # Codigo nunca carimbado aqui, mas carimbado no site antigo.
+    conhecida = db.get(PosicaoConhecida, desenho.codigo_interno)
+    if conhecida is not None:
+        return SugestaoPosicao(
+            origem="historico",
+            pagina=conhecida.pagina,
+            x=conhecida.x,
+            y=conhecida.y,
+            largura=conhecida.largura,
+            altura=conhecida.altura,
+            rotacao=conhecida.rotacao,
+            rotacao_desenho=conhecida.rotacao_desenho,
+            alinhamento=conhecida.alinhamento,
+            fundo_branco=conhecida.fundo_branco,
+            posicao_rodape=conhecida.posicao_rodape,
         )
 
     try:

@@ -48,4 +48,5 @@ class SugestaoPosicao(LayoutEntrada):
     ponto de partida da caixa editavel) mais a origem da sugestao, pra
     interface explicar pro usuario de onde ela veio."""
 
-    origem: Literal["parecido", "visao"]
+    # "historico" = posicao do site antigo (ver models/posicao_conhecida.py).
+    origem: Literal["parecido", "historico", "visao"]

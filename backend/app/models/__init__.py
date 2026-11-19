@@ -6,6 +6,7 @@ from app.models.desenho import Desenho
 from app.models.especificacao_bucha import EspecificacaoBucha
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
+from app.models.posicao_conhecida import PosicaoConhecida
 from app.models.recorte import Recorte
 
-__all__ = ["Desenho", "EspecificacaoBucha", "Layout", "Marcacao", "Recorte"]
+__all__ = ["Desenho", "EspecificacaoBucha", "Layout", "Marcacao", "PosicaoConhecida", "Recorte"]

@@ -112,8 +112,9 @@ export interface SugestaoPosicao {
   fundo_branco: boolean;
   posicao_rodape: PosicaoRodape;
   /** "parecido" = reaproveitado de outro desenho com o mesmo codigo;
+   * "historico" = posicao com que o codigo foi carimbado no site antigo;
    * "visao" = maior area livre encontrada via visao computacional. */
-  origem: "parecido" | "visao";
+  origem: "parecido" | "historico" | "visao";
 }
 
 export type AcabamentoBucha = "bruto" | "blank";

@@ -345,3 +345,40 @@ def test_fila_vem_por_entrega_mais_proxima_e_sem_data_no_fim() -> None:
     listada = [item["codigo_interno"] for item in client.get("/api/v1/desenhos").json()]
 
     assert processada == listada == ["C-NOV", "B-DEZ", "A-SEM-DATA"]
+
+
+def test_sugestao_usa_posicao_do_site_antigo_so_sem_carimbo_aqui() -> None:
+    from app.db.session import get_db
+    from app.main import app
+    from app.models.posicao_conhecida import PosicaoConhecida
+
+    # Sessao do mesmo banco em memoria que o conftest liga aos endpoints.
+    gerador = app.dependency_overrides[get_db]()
+    sessao = next(gerador)
+    try:
+        sessao.add(
+            PosicaoConhecida(
+                codigo_interno="CF777 V", pagina=1, x=0.42, y=0.7, largura=0.3, altura=0.15,
+                rotacao=0.0, rotacao_desenho=0, alinhamento="esquerda", fundo_branco=False,
+                posicao_rodape="automatico", origem="site-antigo",
+            )
+        )
+        sessao.commit()
+    finally:
+        gerador.close()
+    client.post(
+        "/api/v1/uploads/excel",
+        files={"arquivo": ("p.xlsx", _planilha_com_itens([("CF777 V", "1", "1"), ("CF777 V", "2", "1")]), "application/octet-stream")},
+    )
+    client.post("/api/v1/uploads/drawings", files=[("arquivos", ("CF777.pdf", _pdf_valido(), "application/pdf"))])
+    fila = client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": ["CF777.pdf"]}).json()
+    primeiro, segundo = sorted(item["id"] for item in fila)
+
+    sugestao = client.get(f"/api/v1/desenhos/{primeiro}/sugestao-posicao").json()
+    assert (sugestao["origem"], sugestao["x"]) == ("historico", 0.42)
+
+    # Depois de carimbado aqui, o carimbo daqui passa na frente do antigo.
+    client.put(f"/api/v1/desenhos/{primeiro}/layout", json={"pagina": 1, "x": 0.1, "y": 0.7, "largura": 0.3, "altura": 0.15})
+    client.post(f"/api/v1/desenhos/{primeiro}/gravar")
+    sugestao = client.get(f"/api/v1/desenhos/{segundo}/sugestao-posicao").json()
+    assert (sugestao["origem"], sugestao["x"]) == ("parecido", 0.1)

@@ -299,7 +299,9 @@ export function ViewerPage() {
             setMensagemSugestao(
               sugestao.origem === "parecido"
                 ? "Posição sugerida com base num desenho igual já ajustado."
-                : "Posição sugerida automaticamente (cabe numa dobra da folha; ajuste se precisar)."
+                : sugestao.origem === "historico"
+                  ? "Posição usada neste código no site antigo - confira antes de gravar."
+                  : "Posição sugerida automaticamente (cabe numa dobra da folha; ajuste se precisar)."
             );
           })
           .catch(() => {

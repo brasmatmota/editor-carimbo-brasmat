@@ -21,6 +21,7 @@ const carregarMiniatura = criarFilaLimitada(3);
 const ROTULO_ORIGEM: Record<PosicaoCarimbo["origem"], string> = {
   salvo: "Posição salva",
   parecido: "Igual a desenho anterior",
+  historico: "Igual ao site antigo - confira",
   visao: "Posição automática - confira",
 };
 
@@ -130,7 +131,7 @@ export function CartaoRevisao({ desenho, posicao, marcado, erro, gravando, onAlt
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, minHeight: 28 }}>
-        <span style={{ flex: 1, color: posicao?.origem === "visao" || posicao === null ? "var(--cor-aviso)" : "var(--cor-texto-fraco)" }}>
+        <span style={{ flex: 1, color: posicao?.origem === "visao" || posicao?.origem === "historico" || posicao === null ? "var(--cor-aviso)" : "var(--cor-texto-fraco)" }}>
           {posicao === undefined ? "Buscando posição…" : posicao ? ROTULO_ORIGEM[posicao.origem] : "Sem posição - abra para posicionar"}
         </span>
         <Link to={`/desenhos/${desenho.id}`} state={{ deRevisao: true }}>
