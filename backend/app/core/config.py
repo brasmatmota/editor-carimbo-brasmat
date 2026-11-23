@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     # guardados so como referencia/rastreabilidade; a ficha gerada de cada
     # item vai para uploads_prefix_pdfs como qualquer "desenho".
     uploads_prefix_pedidos_bucha: str = "uploads/pedidos-bucha"
+    # PDF original do pedido de compra do cliente (conferencia com o relatorio).
+    uploads_prefix_pedidos_cliente: str = "uploads/pedidos-cliente"
     generated_prefix: str = "generated"
 
     cors_origins: list[str] = ["http://localhost:5173"]

@@ -24,11 +24,15 @@ class RegistroExcel(BaseModel):
     quantidade: float | None = None
     cliente: str | None = None
     entrega: str | None = None
+    # Codigo terminado em " I": fora da fila de carimbo (so venda), mas
+    # registrado para a conferencia com o pedido do cliente.
+    industrializacao: bool = False
 
 
 # Codigo terminado em " I" e item de industrializacao no ERP. O carimbo
-# e so para desenhos de VENDA (regra do Vinicius, 2026-10-30), entao
-# essas linhas nem entram na fila.
+# e so para desenhos de VENDA (regra do Vinicius, 2026-10-30): essas linhas
+# saem marcadas (RegistroExcel.industrializacao) e nao entram na fila, mas
+# ficam registradas para a conferencia com o pedido do cliente.
 _SUFIXO_INDUSTRIALIZACAO = re.compile(r"\s+I$", re.IGNORECASE)
 
 
@@ -150,7 +154,7 @@ def ler_planilha(conteudo: bytes) -> list[RegistroExcel]:
                 return linha[indice] if indice is not None and indice < len(linha) else None
 
             codigo = valor_de("codigo_interno")
-            if codigo is None or _SUFIXO_INDUSTRIALIZACAO.search(str(codigo).strip()):
+            if codigo is None:
                 continue
 
             pedido_coluna = _como_texto(valor_de("pedido"))
@@ -176,6 +180,7 @@ def ler_planilha(conteudo: bytes) -> list[RegistroExcel]:
                     quantidade=_como_numero(valor_de("quantidade")),
                     cliente=cliente,
                     entrega=_como_texto(valor_de("entrega")),
+                    industrializacao=bool(_SUFIXO_INDUSTRIALIZACAO.search(str(codigo).strip())),
                 )
             )
 

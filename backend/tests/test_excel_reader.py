@@ -196,14 +196,15 @@ def test_nao_deixa_arquivo_travado_apos_leitura(tmp_path: Path) -> None:
     caminho.write_bytes(caminho.read_bytes())
 
 
-def test_ignora_codigos_de_industrializacao(tmp_path: Path) -> None:
-    """Carimbo e so para venda: codigo terminado em " I" nao entra."""
+def test_marca_codigos_de_industrializacao(tmp_path: Path) -> None:
+    """Carimbo e so para venda: codigo terminado em " I" sai marcado (fica
+    fora da fila, mas entra na conferencia com o pedido do cliente)."""
     caminho = _criar_planilha(
         tmp_path,
         ["Codigo Interno"],
         [["CFA03290 V"], ["CFA03290 I"], ["IXI"]],
     )
 
-    codigos = [registro.codigo_interno for registro in ler_planilha(caminho.read_bytes())]
+    marcacao = [(r.codigo_interno, r.industrializacao) for r in ler_planilha(caminho.read_bytes())]
 
-    assert codigos == ["CFA03290 V", "IXI"]
+    assert marcacao == [("CFA03290 V", False), ("CFA03290 I", True), ("IXI", False)]

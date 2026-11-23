@@ -38,7 +38,8 @@ async def upload_excel(arquivo: UploadFile) -> list[RegistroExcel]:
     storage.salvar(f"{get_settings().uploads_prefix_excel}/{nome}", conteudo)
 
     try:
-        return ler_planilha(conteudo)
+        # A tela mostra o que vai para a fila de carimbo: so venda.
+        return [registro for registro in ler_planilha(conteudo) if not registro.industrializacao]
     except PlanilhaInvalidaError as erro:
         raise HTTPException(400, str(erro)) from erro
 

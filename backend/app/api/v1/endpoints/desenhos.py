@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.db.session import get_db
 from app.models.desenho import Desenho
 from app.models.especificacao_bucha import EspecificacaoBucha
+from app.models.item_industrializacao import ItemIndustrializacao
 from app.models.layout import Layout
 from app.models.marcacao import Marcacao
 from app.models.posicao_conhecida import PosicaoConhecida
@@ -90,9 +91,11 @@ def processar_desenhos(
     conteudo_excel = _excel_mais_recente()
 
     try:
-        registros = ler_planilha(conteudo_excel)
+        todos = ler_planilha(conteudo_excel)
     except PlanilhaInvalidaError as erro:
         raise HTTPException(400, str(erro)) from erro
+    registros = [registro for registro in todos if not registro.industrializacao]
+    _registrar_industrializacao(db, [registro for registro in todos if registro.industrializacao])
 
     # So casa com os PDFs enviados NESTA sessao (a tela manda a lista).
     # Sem esse filtro, um item novo da planilha pegava sozinho um PDF que
@@ -170,6 +173,24 @@ def processar_desenhos(
     # devolver so o lote de agora faria os desenhos de planilhas
     # anteriores sumirem da tela ate a proxima recarga da pagina.
     return [para_leitura(desenho) for desenho in _fila_por_entrega(db)]
+
+
+def _registrar_industrializacao(db: Session, registros: list[RegistroExcel]) -> None:
+    """Guarda as linhas " I" (fora da fila de carimbo) para a conferencia
+    com o pedido do cliente. Mesmo upsert da fila: reenviar a planilha
+    atualiza, nunca duplica nem apaga."""
+    existentes = {
+        (item.codigo_interno, item.pedido, item.item): item for item in db.query(ItemIndustrializacao).all()
+    }
+    for registro in registros:
+        chave = (registro.codigo_interno, registro.pedido, registro.item)
+        item = existentes.get(chave)
+        if item is None:
+            item = ItemIndustrializacao(codigo_interno=registro.codigo_interno, pedido=registro.pedido, item=registro.item)
+            db.add(item)
+            existentes[chave] = item
+        item.quantidade = registro.quantidade
+        item.cliente = registro.cliente
 
 
 def _fila_por_entrega(db: Session) -> list[Desenho]:

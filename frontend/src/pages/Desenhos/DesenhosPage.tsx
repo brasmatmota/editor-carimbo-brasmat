@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { BotaoAtivo } from "@/components/common/BotaoAtivo";
 import { AgruparImpressao } from "@/components/desenhos/AgruparImpressao";
 import { DesenhosList } from "@/components/desenhos/DesenhosList";
+import { PedidosCliente } from "@/components/pedidos/PedidosCliente";
 import { HistoricoDesenhos } from "@/components/desenhos/HistoricoDesenhos";
 import { BuscaNaPasta } from "@/components/upload/BuscaNaPasta";
 import { UploadCard } from "@/components/upload/UploadCard";
@@ -39,6 +40,7 @@ export function DesenhosPage() {
   const idsAntesDaPlanilha = useRef<Set<number> | null>(null);
   const [idsDaImportacao, setIdsDaImportacao] = useState<number[]>([]);
   const [desfazendo, setDesfazendo] = useState(false);
+  const [faltandoVenda, setFaltandoVenda] = useState(0);
 
   useEffect(() => {
     if (desenhos) idsConhecidos.current = new Set(desenhos.map((desenho) => desenho.id));
@@ -169,6 +171,15 @@ export function DesenhosPage() {
       <p style={{ color: "var(--cor-texto-fraco)", marginBottom: 24 }}>
         Envie a planilha do ERP: os desenhos são buscados na pasta e casados automaticamente.
       </p>
+      {faltandoVenda > 0 && (
+        <a
+          href="#pedidos-cliente"
+          className="card"
+          style={{ display: "block", padding: "12px 16px", marginBottom: 20, color: "var(--cor-alerta)", background: "var(--cor-alerta-fraco)", fontWeight: 600, textDecoration: "none" }}
+        >
+          ⚠ {faltandoVenda} item(ns) de venda estão no pedido do cliente e não vieram no relatório — ver conferência
+        </a>
+      )}
 
       <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
         <UploadCard
@@ -212,6 +223,8 @@ export function DesenhosPage() {
         codigos={codigosParaBuscar}
         onEnviar={enviarPdfs}
       />
+
+      <PedidosCliente versaoDaFila={desenhos} onFaltandoVenda={setFaltandoVenda} />
 
       <div style={{ marginTop: 24 }}>
         {processando && <p style={{ fontSize: 13, color: "var(--cor-texto-fraco)" }}>Processando…</p>}

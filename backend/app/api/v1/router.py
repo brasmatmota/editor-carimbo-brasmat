@@ -7,7 +7,7 @@ Isso mantem cada arquivo de rotas pequeno e focado em um unico recurso.
 """
 from fastapi import APIRouter, Depends
 
-from app.api.v1.endpoints import auth, buchas, desenhos, health, uploads
+from app.api.v1.endpoints import auth, buchas, desenhos, health, pedidos_cliente, uploads
 from app.core.security import exigir_autenticacao
 
 api_router = APIRouter()
@@ -26,6 +26,9 @@ api_router.include_router(
 )
 api_router.include_router(
     buchas.router, prefix="/buchas", tags=["buchas"], dependencies=_protegido
+)
+api_router.include_router(
+    pedidos_cliente.router, prefix="/pedidos-cliente", tags=["pedidos-cliente"], dependencies=_protegido
 )
 
 # Proximos routers a incluir aqui, conforme as etapas avancam:

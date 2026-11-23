@@ -47,9 +47,13 @@ class ResultadoAssociacao:
     encontrado: bool
 
 
-def _normalizar(codigo: str) -> str:
-    """Remove o sufixo de revisao e padroniza para comparacao."""
+def normalizar_codigo(codigo: str) -> str:
+    """Remove o sufixo de revisao e padroniza para comparacao. Publico:
+    a conferencia do pedido do cliente compara codigos do mesmo jeito."""
     return _SUFIXO_REVISAO.sub("", codigo.strip()).upper()
+
+
+_normalizar = normalizar_codigo
 
 
 def _stem(nome_arquivo: str) -> str:
