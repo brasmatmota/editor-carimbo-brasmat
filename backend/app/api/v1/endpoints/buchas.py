@@ -269,3 +269,4 @@ def _aplicar_especificacao(db: Session, desenho: Desenho, item: EspecificacaoBuc
     regravar_saida(db, desenho, layout)
     desenho.carimbado = True
     desenho.carimbado_em = datetime.now(timezone.utc)
+    desenho.motivo_recarimbo = None

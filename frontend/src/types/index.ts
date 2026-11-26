@@ -55,6 +55,8 @@ export interface Desenho {
   marcacoes_gravadas: boolean;
   marcacoes_gravadas_em: string | null;
   cor_impressao: "AZUL" | "ROSA" | "VERDE" | "AMARELO" | null;
+  /** Dado do carimbo que mudou depois de carimbado (ex: "entrega: 03/12/26 → 13/12/26"). */
+  motivo_recarimbo: string | null;
 }
 
 export type Alinhamento = "esquerda" | "centro" | "direita";

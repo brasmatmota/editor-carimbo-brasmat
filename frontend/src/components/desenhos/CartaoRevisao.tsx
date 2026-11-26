@@ -3,6 +3,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { CamposCarimbo } from "@/components/common/CamposCarimbo";
+import { AvisoRecarimbo } from "@/components/desenhos/AvisoRecarimbo";
 import { BadgeEntrega } from "@/components/desenhos/BadgeEntrega";
 import { apiGetBlob } from "@/services/api/client";
 import type { PosicaoCarimbo } from "@/services/stamp/aprovacaoEmLote";
@@ -121,6 +122,7 @@ export function CartaoRevisao({ desenho, posicao, marcado, erro, gravando, onAlt
         <span>{desenho.cliente ?? "Cliente não informado"}</span>
         <span>· Entrega <BadgeEntrega entrega={desenho.entrega} /></span>
       </p>
+      <AvisoRecarimbo motivo={desenho.motivo_recarimbo} />
 
       {/* Fundo sempre branco: a miniatura mostra a folha, também no tema escuro. */}
       <div ref={areaRef} style={{ position: "relative", background: "#fff", border: "1px solid var(--cor-borda)", borderRadius: 8, overflow: "hidden", minHeight: 160 }}>

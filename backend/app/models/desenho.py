@@ -66,6 +66,11 @@ class Desenho(Base):
     # PDF gerado (/pdf-gerado) mesmo sem carimbo.
     marcacoes_gravadas: Mapped[bool] = mapped_column(default=False)
     marcacoes_gravadas_em: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Preenchido quando uma planilha nova muda um dado que aparece no
+    # carimbo (ex: data de entrega) de um desenho JA carimbado: o PDF e o
+    # papel impresso ficaram desatualizados, entao ele volta para a fila com
+    # o motivo a mostra ("entrega: 03/12/26 -> 10/12/26"). Limpo ao gravar.
+    motivo_recarimbo: Mapped[str | None] = mapped_column(String, nullable=True)
     criado_em: Mapped[datetime] = mapped_column(
         DateTime, default=lambda: datetime.now(timezone.utc)
     )

@@ -134,12 +134,19 @@ def processar_desenhos(
             # em vez de tentar inserir outro com a mesma chave.
             existentes[chave] = desenho
 
+        # Buchas ficam de fora: a ficha delas e regerada pela tela de
+        # especificacao (endpoints/buchas.py), nao por "Gravar carimbo".
+        valores_carimbados = (
+            _valores_do_desenho(desenho) if desenho.carimbado and desenho.tipo != "bucha" else None
+        )
         desenho.pedido = resultado.registro.pedido
         desenho.item = resultado.registro.item
         desenho.os = resultado.registro.os
         desenho.quantidade = resultado.registro.quantidade
         desenho.cliente = resultado.registro.cliente
         desenho.entrega = resultado.registro.entrega
+        if valores_carimbados is not None:
+            _pedir_recarimbo_se_mudou(desenho, valores_carimbados)
 
         # Buchas nao participam do matching por nome de arquivo: a ficha
         # ja foi gerada e o carimbo ja foi gravado no cadastro (ver
@@ -173,6 +180,38 @@ def processar_desenhos(
     # devolver so o lote de agora faria os desenhos de planilhas
     # anteriores sumirem da tela ate a proxima recarga da pagina.
     return [para_leitura(desenho) for desenho in _fila_por_entrega(db)]
+
+
+# Rotulos do motivo de recarimbo - mesmos campos que vao no carimbo
+# (ver _valores_do_desenho e app/stamp/schema.py).
+_ROTULOS_CARIMBO = {
+    "entrega": "entrega",
+    "quantidade": "quantidade",
+    "os": "OS",
+    "pedido": "pedido",
+    "cliente": "cliente",
+}
+
+
+def _pedir_recarimbo_se_mudou(desenho: Desenho, valores_carimbados: dict[str, str]) -> None:
+    """Desenho ja carimbado (e talvez impresso) cujo dado do carimbo mudou
+    na planilha nova: o PDF gravado e o papel ficaram com o valor antigo.
+    Volta para a fila de carimbo e de impressao, com o motivo - o layout
+    fica, entao recarimbar e so aprovar (Vinicius, 2026-11-26: entrega
+    mudou depois de impresso e o item sumia da fila)."""
+    valores_novos = _valores_do_desenho(desenho)
+    mudancas = [
+        f"{rotulo}: {valores_carimbados[campo] or '—'} → {valores_novos[campo] or '—'}"
+        for campo, rotulo in _ROTULOS_CARIMBO.items()
+        if valores_carimbados[campo] != valores_novos[campo]
+    ]
+    if not mudancas:
+        return
+    desenho.carimbado = False
+    desenho.carimbado_em = None
+    desenho.impresso = False
+    desenho.impresso_em = None
+    desenho.motivo_recarimbo = "; ".join(mudancas)
 
 
 def _registrar_industrializacao(db: Session, registros: list[RegistroExcel]) -> None:
@@ -734,6 +773,7 @@ def gravar_desenho(desenho_id: int, db: Session = Depends(get_db)) -> DesenhoRea
 
     desenho.carimbado = True
     desenho.carimbado_em = datetime.now(timezone.utc)
+    desenho.motivo_recarimbo = None
     db.commit()
     db.refresh(desenho)
     return para_leitura(desenho)

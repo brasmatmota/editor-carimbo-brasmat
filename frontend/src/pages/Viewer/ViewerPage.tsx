@@ -6,6 +6,7 @@ import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { BotaoAcao, BotaoFerramenta } from "@/components/common/BotaoFerramenta";
 import { Icone } from "@/components/common/Icone";
 import { CamposCarimbo } from "@/components/common/CamposCarimbo";
+import { AvisoRecarimbo } from "@/components/desenhos/AvisoRecarimbo";
 import { type CaixaRelativa, EditableBox } from "@/components/common/EditableBox";
 import { type ModoMarcacao, MarcacoesLayer } from "@/components/common/MarcacoesLayer";
 import { type ModoRecorte, RecortesLayer } from "@/components/common/RecortesLayer";
@@ -853,6 +854,7 @@ export function ViewerPage() {
           {desenho?.cliente && (
             <p style={{ color: "var(--cor-texto-fraco)", margin: 0, fontSize: 13 }}>{desenho.cliente}</p>
           )}
+          {desenho && !desenho.carimbado && <AvisoRecarimbo motivo={desenho.motivo_recarimbo} />}
           {acabouDeCarimbar && (
             <p className="texto-sucesso" style={{ fontSize: 12, margin: "6px 0 0" }}>
               ✓ {acabouDeCarimbar.codigo} carimbado · <Link to={`/desenhos/${acabouDeCarimbar.id}`}>ver</Link>

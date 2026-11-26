@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { apiDelete, apiPostJson, ApiError } from "@/services/api/client";
+import { AvisoRecarimbo } from "@/components/desenhos/AvisoRecarimbo";
 import { BadgeEntrega } from "@/components/desenhos/BadgeEntrega";
 import type { Desenho } from "@/types";
 
@@ -180,6 +181,9 @@ export function DesenhosList({ desenhos, onExcluidos }: DesenhosListProps) {
                 ) : (
                   <span style={{ color: "var(--cor-alerta)" }}>⚠️ PDF não encontrado</span>
                 )}
+                <div>
+                  <AvisoRecarimbo motivo={desenho.motivo_recarimbo} />
+                </div>
               </td>
               <td style={{ padding: "8px 4px" }}>
                 {desenho.encontrado && (

@@ -56,3 +56,4 @@ class DesenhoRead(BaseModel):
     marcacoes_gravadas: bool
     marcacoes_gravadas_em: datetime | None
     cor_impressao: str | None = None
+    motivo_recarimbo: str | None = None

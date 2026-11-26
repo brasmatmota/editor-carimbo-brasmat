@@ -382,3 +382,43 @@ def test_sugestao_usa_posicao_do_site_antigo_so_sem_carimbo_aqui() -> None:
     client.post(f"/api/v1/desenhos/{primeiro}/gravar")
     sugestao = client.get(f"/api/v1/desenhos/{segundo}/sugestao-posicao").json()
     assert (sugestao["origem"], sugestao["x"]) == ("parecido", 0.1)
+
+
+def _planilha_com_entrega(linhas: list[tuple[str, str, str, str, float]]) -> bytes:
+    workbook = Workbook()
+    planilha = workbook.active
+    planilha.append(["Codigo Interno", "Pedido", "Item", "Data de Entrega", "Qtde Solicitada"])
+    for linha in linhas:
+        planilha.append(list(linha))
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _enviar_e_processar(conteudo: bytes, nomes_pdfs: list[str]) -> list[dict]:
+    client.post("/api/v1/uploads/excel", files={"arquivo": ("p.xlsx", conteudo, "application/octet-stream")})
+    return client.post("/api/v1/desenhos/processar", json={"nomes_pdfs": nomes_pdfs}).json()
+
+
+def test_carimbado_e_impresso_volta_para_fila_quando_a_entrega_muda() -> None:
+    """Regressao (2026-11-26): a entrega mudou depois de carimbado e impresso;
+    a planilha nova atualizava a data em silencio e o item sumia da fila."""
+    client.post("/api/v1/uploads/drawings", files=[("arquivos", ("CF888.pdf", _pdf_valido(), "application/pdf"))])
+    fila = _enviar_e_processar(_planilha_com_entrega([("CF888 V", "1", "1", "2026-12-10", 2)]), ["CF888.pdf"])
+    desenho_id = fila[0]["id"]
+    client.put(f"/api/v1/desenhos/{desenho_id}/layout", json={"pagina": 1, "x": 0.1, "y": 0.7, "largura": 0.3, "altura": 0.15})
+    client.post(f"/api/v1/desenhos/{desenho_id}/gravar")
+    client.post(f"/api/v1/desenhos/{desenho_id}/concluir-impressao")
+
+    # Mesma planilha de novo: nada muda.
+    igual = _enviar_e_processar(_planilha_com_entrega([("CF888 V", "1", "1", "2026-12-10", 2)]), [])[0]
+    assert (igual["carimbado"], igual["impresso"], igual["motivo_recarimbo"]) == (True, True, None)
+
+    # Entrega nova: volta para carimbar e imprimir, com o motivo.
+    mudou = _enviar_e_processar(_planilha_com_entrega([("CF888 V", "1", "1", "2026-12-20", 2)]), [])[0]
+    assert (mudou["carimbado"], mudou["impresso"]) == (False, False)
+    assert mudou["motivo_recarimbo"] == "entrega: 03/12/26 → 13/12/26"
+
+    # Gravar de novo (layout ja salvo) resolve.
+    regravado = client.post(f"/api/v1/desenhos/{desenho_id}/gravar").json()
+    assert (regravado["carimbado"], regravado["motivo_recarimbo"]) == (True, None)
